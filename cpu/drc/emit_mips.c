@@ -1544,8 +1544,14 @@ static int emith_cond_check(int cond, int *r)
 	emith_call_reg(CR); \
 } while (0)
 
+// NB: emith_move_ptr_imm() builds 64 bit constants with a bltzal that clobbers
+// LR, so a tail jump parks the caller's LR in RET_REG first. The args are
+// already in a0-a3 and the sequence only writes the target reg and LR.
 #define emith_abijump(target) do { \
+	uintptr_t target_ = (uintptr_t)(target); \
+	if ((s32)target_ != target_) emith_move_r_r(RET_REG, LR); \
 	emith_move_r_ptr_imm(CR, target); \
+	if ((s32)target_ != target_) emith_move_r_r(LR, RET_REG); \
 	emith_branch(MIPS_JR(CR)); \
 } while (0)
 #define emith_abijump_reg(r) do { \
