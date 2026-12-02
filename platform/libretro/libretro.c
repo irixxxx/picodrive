@@ -19,6 +19,10 @@
 #include <libkern/OSCacheControl.h>
 #endif
 
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <pthread.h>
+#endif
+
 #include "libretro-common/include/formats/image.h" // really, for IMAGE_PROCESS_NEXT?!?
 #include "libretro-common/include/formats/rpng.h"
 #include "libretro-common/include/file/file_path.h"
@@ -489,7 +493,15 @@ void plat_munmap(void *ptr, size_t size)
 void *plat_mem_get_for_drc(size_t size)
 {
    void *mem = NULL;
-#if defined VITA
+#if defined(__APPLE__) && defined(__aarch64__) && defined(MAP_JIT)
+   // Generated code has to live in a MAP_JIT mapping on Apple silicon, which is
+   // never writable and executable at once: the drc toggles the writer
+   // protection per thread around tcache writes, see plat_drc_jit_protect().
+   mem = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+         MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0);
+   if (mem == MAP_FAILED)
+      mem = NULL;
+#elif defined VITA
    sceKernelGetMemBlockBase(sceBlock, &mem);
 #elif defined HW_WUP
    // For WiiU, a slice of RWX memory left from the exploit is used, see:
@@ -539,6 +551,21 @@ int plat_mem_set_exec(void *ptr, size_t size)
    return ret;
 }
 
+#if defined(__APPLE__) && defined(__aarch64__)
+int plat_drc_jit_set_exec(void *ptr, size_t size)
+{
+   (void)ptr;
+   (void)size;
+   // nothing to do: a MAP_JIT page turns executable again as soon as the
+   // writer protection is restored, and the drc handles that itself
+   return 0;
+}
+
+void plat_drc_jit_protect(int writable)
+{
+   pthread_jit_write_protect_np(!writable);
+}
+#else
 int plat_drc_jit_set_exec(void *ptr, size_t size)
 {
    return plat_mem_set_exec(ptr, size);
@@ -548,6 +575,7 @@ void plat_drc_jit_protect(int writable)
 {
    (void)writable;
 }
+#endif
 
 static void apply_renderer()
 {

@@ -104,7 +104,7 @@ asm_32xmemory ?= 1
 else
 use_fame ?= 1
 use_cz80 ?= 1
-ifneq (,$(filter x86% i386% i686% mips% aarch% riscv% powerpc% ppc%, $(ARCH)))
+ifneq (,$(filter x86% i386% i686% mips% aarch% arm64% riscv% powerpc% ppc%, $(ARCH)))
 use_sh2drc ?= 1
 endif
 endif
@@ -180,7 +180,8 @@ OBJS += platform/libpicofe/plat_sdl.o platform/libpicofe/in_sdl.o
 OBJS += platform/libpicofe/linux/plat.o
 USE_FRONTEND = 1
 endif
-ifeq "$(PLATFORM)" "generic"
+# macOS builds the generic SDL frontend, just without the zip packaging above
+ifneq (,$(filter generic osx,$(PLATFORM)))
 ifeq "$(HAVE_GLES)" "1"
 CFLAGS += -DHAVE_GLES -DEGL_NO_X11
 endif
