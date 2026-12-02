@@ -5943,6 +5943,50 @@ void sh2_drc_flush_all(void)
   plat_drc_jit_protect(0); // tcache is executable again
 }
 
+// does [a, a+size) overlap [start, end)? rom also reaches the sh2 through the
+// cache-through alias 0x20000000 higher up, and code can be built from both.
+static int dr_range_hit(u32 a, u32 size, u32 start, u32 end)
+{
+  if (size == 0)
+    return 0;
+  return (a < end && a + size > start)
+      || (a + 0x20000000 < end && a + 0x20000000 + size > start);
+}
+
+// Drop the code compiled from [addr, addr+size) so that it is rebuilt from
+// whatever is mapped there now. Used when only part of a map changes, a full
+// sh2_drc_flush_all() would throw away code that is still valid.
+void sh2_drc_flush_range(u32 addr, u32 size)
+{
+  struct block_desc *bd;
+  u32 end = addr + size;
+  int i;
+
+  if (block_tables[0] == NULL || size == 0)
+    return;
+
+  plat_drc_jit_protect(1); // block orphaning patches jumps
+
+  for (i = block_ring[0].first; i != block_ring[0].next;
+       i = (i + 1) % block_ring[0].size) {
+    bd = &block_tables[0][i];
+    if (bd->addr == 0 || bd->entry_count == 0)
+      continue;
+    if (dr_range_hit(bd->addr, bd->size, addr, end) ||
+        dr_range_hit(bd->addr_lit, bd->size_lit, addr, end))
+      dr_rm_block_entry(bd, 0, 0, 1);
+  }
+
+  // the branch and return caches outlive the blocks they point to
+  memset32(sh2s[0].branch_cache, -1, sizeof(sh2s[0].branch_cache) / 4);
+  memset32(sh2s[1].branch_cache, -1, sizeof(sh2s[0].branch_cache) / 4);
+  memset32(sh2s[0].rts_cache, -1, sizeof(sh2s[0].rts_cache) / 4);
+  memset32(sh2s[1].rts_cache, -1, sizeof(sh2s[0].rts_cache) / 4);
+  sh2s[0].rts_cache_idx = sh2s[1].rts_cache_idx = 0;
+
+  plat_drc_jit_protect(0); // tcache is executable again
+}
+
 void sh2_drc_mem_setup(SH2 *sh2)
 {
   // fill the DRC-only convenience pointers

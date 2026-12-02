@@ -55,6 +55,12 @@ void carthw_ssf2_write8(u32 a, u32 d)
 
   cpu68k_map_set(m68k_read8_map,  target, target + 0x80000 - 1, Pico.rom + base, 0);
   cpu68k_map_set(m68k_read16_map, target, target + 0x80000 - 1, Pico.rom + base, 0);
+
+  // The sh2 maps the same banks behind 0x02000000, so code it compiled from
+  // the rom that was just replaced is stale. Only this bank changed, the other
+  // windows still map what they did before.
+  if (PicoIn.AHW & PAHW_32X)
+    p32x_update_rom_bank(target);
 }
 
 void carthw_ssf2_write16(u32 a, u32 d)

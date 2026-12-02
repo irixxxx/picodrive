@@ -6,9 +6,11 @@ void sh2_drc_wcheck_da(u32 a, unsigned len, SH2 *sh2);
 #ifdef DRC_SH2
 void sh2_drc_mem_setup(SH2 *sh2);
 void sh2_drc_flush_all(void);
+void sh2_drc_flush_range(u32 addr, u32 size);
 #else
 #define sh2_drc_mem_setup(x)
 #define sh2_drc_flush_all()
+#define sh2_drc_flush_range(x, y)
 #define sh2_drc_frame()
 #endif
 

@@ -2549,6 +2549,15 @@ void p32x_update_banks(void)
     sh2_drc_flush_all();
 }
 
+// The ssf2 mapper has put a new rom behind 0x02000000 + target. The 68k sees
+// two of these banks at 0x900000, so that window has to be remapped with them;
+// on the sh2 side only the code compiled from the switched bank is stale.
+void p32x_update_rom_bank(u32 target)
+{
+  bank_switch_rom_68k(Pico32x.regs[4 / 2]);
+  sh2_drc_flush_range(0x02000000 + target, 0x80000);
+}
+
 void Pico32xMemStateLoaded(void)
 {
   bank_switch_rom_68k(Pico32x.regs[4 / 2]);
