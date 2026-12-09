@@ -281,7 +281,8 @@ void PicoVideoFIFOSync(int cycles)
     done -= l;
   }
 
-  if (done != slots)
+  // also update state if zero-sized entries just emptied the queue
+  if (done != slots || !vf->fifo_ql)
     SetFIFOState(vf, pv);
 }
 
@@ -301,8 +302,15 @@ static int PicoVideoFIFODrain(int level, int cycles, int bgdma)
          vf->fifo_ql && ((vf->fifo_total > level) | bd)) {
     int b = vf->fifo_queue[vf->fifo_qx] & FQ_BYTE;
     int c = vf->fifo_queue[vf->fifo_qx] >> 3;
-    int cnt = bd ? c : ((vf->fifo_total-level)<<b) - (c&b);
-    int slot = (c < cnt ? c : cnt) + vf->fifo_slot;
+    int cnt, slot;
+    if (c == 0) {
+      // stale/empty queue slot (e.g. after a DMA overlap reset)
+      AdvanceFIFOEntry(vf, pv, 0);
+      bd = vf->fifo_queue[vf->fifo_qx] & bgdma;
+      continue;
+    }
+    cnt = bd ? c : ((vf->fifo_total-level)<<b) - (c&b);
+    slot = (c < cnt ? c : cnt) + vf->fifo_slot;
 
     if (slot > vf->fifo_maxslot) {
       // target slot in later scanline, advance to eol
@@ -342,6 +350,7 @@ static int PicoVideoFIFORead(void)
   if (vf->fifo_ql)
     pv->status |= PVS_CPURD; // target slot is in later scanline
   else {
+    pv->status &= ~PVS_CPURD;
     // use next VDP access slot for reading, block 68k until then
     vf->fifo_slot = Cyc2Sl(vf, lc) + 1;
     burn += Sl2Cyc(vf, vf->fifo_slot) - lc;
@@ -797,8 +806,11 @@ static NOINLINE void CommandDma(void)
   if (pvid->status & SR_DMA) {
     elprintf(EL_VDPDMA, "Dma overlap, left=%d @ %06x",
              VdpFIFO.fifo_total, SekPc);
+    // discard the old queue completely, including its state flags, so
+    // the new DMA starts from a consistent empty FIFO
+    memset(VdpFIFO.fifo_queue, 0, sizeof(VdpFIFO.fifo_queue));
     VdpFIFO.fifo_total = VdpFIFO.fifo_ql = 0;
-    pvid->status &= ~PVS_DMAFILL;
+    pvid->status &= ~(PVS_DMAFILL | PVS_DMABG | PVS_CPUWR | PVS_CPURD);
   }
 
   len = GetDmaLength();
