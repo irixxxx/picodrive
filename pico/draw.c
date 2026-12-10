@@ -390,7 +390,8 @@ void funcname(struct TileStrip *ts, int lflags, int cellskip)		\
   if (cache) *hc = 0;							\
 									\
   /* if oldcode wasn't changed, it means all layer is hi priority */	\
-  if (cache && (lflags & (LF_LINE|LF_LPRIO)) == LF_LINE) Pico.est.rendstatus |= PDRAW_PLANE_HI_PRIO; \
+  if (cache && (lflags & (LF_LINE|LF_LPRIO)) == LF_LINE)		\
+    Pico.est.rendstatus |= PDRAW_PLANE_HI_PRIO;				\
 }
 
 #ifndef _ASM_DRAW_C
@@ -399,6 +400,15 @@ static DrawStripMaker(DrawStrip, 4, 0x7, code, DrawTile, 1);
 static
 #endif
        DrawStripMaker(DrawStripInterlace, 5, 0xf, (code&0xfc00) | ((code&0x3ff)<<1), DrawTile, 1);
+
+// get vscroll for the cell, then work out the name table line and tile Y offset
+#define VSRamToTileY(yshift,ymask) {					\
+  int line, vscroll;							\
+  vscroll = PicoMem.vsram[plane + (cell&0x3e)];				\
+  line = (vscroll+scan)&(u16)ts->line; /* ts->line is really ymask, */	\
+  nametabadd = (line>>(yshift-1))<<(ts->line>>24); /* and shift[width] */ \
+  ty = ((line<<(yshift-4))&ymask)<<1; /* Y-Offset into tile */		\
+}
 
 // this is messy
 #define DrawStripVSRamMaker(funcname,yshift,ymask,hpcode,drawtile,cache) \
@@ -428,13 +438,7 @@ void funcname(struct TileStrip *ts, int lflags, int cellskip)		\
 									\
 /*  int force = (lflags&LF_FORCE) << 13; */				\
   if ((cell&1)==1 || (dx&7)) {						\
-    int line,vscroll;							\
-    vscroll = PicoMem.vsram[plane + (cell&0x3e)];			\
-									\
-    /* Find the line in the name table */				\
-    line=(vscroll+scan)&(u16)ts->line;    /* ts->line is really ymask, */ \
-    nametabadd=(line>>(yshift-1))<<(ts->line>>24); /* and shift[width] */ \
-    ty=((line<<(yshift-4))&ymask)<<1; /* Y-Offset into tile */		\
+    VSRamToTileY(yshift,ymask);		\
   }									\
   if (dx & 7) {								\
     code = PicoMem.vram[ts->nametab + nametabadd + (tilex & ts->xmask)]; \
@@ -453,13 +457,7 @@ void funcname(struct TileStrip *ts, int lflags, int cellskip)		\
   {									\
     if ((cell&1)==0)							\
     {									\
-      int line,vscroll;							\
-      vscroll = PicoMem.vsram[plane + (cell&0x3e)];			\
-									\
-      /* Find the line in the name table */				\
-      line=(vscroll+scan)&(u16)ts->line;    /* ts->line is really ymask, */ \
-      nametabadd=(line>>(yshift-1))<<(ts->line>>24); /* and shift[width] */ \
-      ty=((line<<(yshift-4))&ymask)<<1; /* Y-Offset into tile */	\
+      VSRamToTileY(yshift,ymask);	\
     }									\
 									\
     code = PicoMem.vram[ts->nametab + nametabadd + (tilex & ts->xmask)]; \
@@ -472,13 +470,7 @@ void funcname(struct TileStrip *ts, int lflags, int cellskip)		\
   if (dx & 7) {								\
     if ((cell&1)==0)							\
     {									\
-      int line,vscroll;							\
-      vscroll = PicoMem.vsram[plane + (cell&0x3e)];			\
-									\
-      /* Find the line in the name table */				\
-      line=(vscroll+scan)&(u16)ts->line;    /* ts->line is really ymask, */ \
-      nametabadd=(line>>(yshift-1))<<(ts->line>>24); /* and shift[width] */ \
-      ty=((line<<(yshift-4))&ymask)<<1; /* Y-Offset into tile */	\
+      VSRamToTileY(yshift,ymask);	\
     }									\
 									\
     code = PicoMem.vram[ts->nametab + nametabadd + (tilex & ts->xmask)]; \
@@ -497,7 +489,8 @@ void funcname(struct TileStrip *ts, int lflags, int cellskip)		\
   /* terminate the cache list */					\
   if (cache) *hc = 0;							\
 									\
-  if (cache && (lflags & (LF_LINE|LF_LPRIO)) == LF_LINE) Pico.est.rendstatus |= PDRAW_PLANE_HI_PRIO; \
+  if (cache && (lflags & (LF_LINE|LF_LPRIO)) == LF_LINE)		\
+    Pico.est.rendstatus |= PDRAW_PLANE_HI_PRIO;				\
 }
 
 #ifndef _ASM_DRAW_C
@@ -677,7 +670,7 @@ static void DrawWindow(int tstart, int tend, int prio, int sh,
 static void DrawTilesFromCache(u32 *hc, int sh, int rlim, struct PicoEState *est)
 {
   unsigned char *pd = est->HighCol;
-  u32 code, dx, pack;
+  u32 code, dx, pack, first;
   int pal, hs;
 
   // *ts->hc++ = code | (dx<<16) | (ty<<26); // cache it
@@ -712,6 +705,7 @@ static void DrawTilesFromCache(u32 *hc, int sh, int rlim, struct PicoEState *est
   }
   else
   {
+    first = *hc;
     while ((code=*hc++)) {
       unsigned char *zb;
 
@@ -725,7 +719,7 @@ static void DrawTilesFromCache(u32 *hc, int sh, int rlim, struct PicoEState *est
         *zb++ &= 0x7f; *zb++ &= 0x7f; *zb++ &= 0x7f; *zb++ &= 0x7f;
       } else {
         hs = dx & 7;
-        if (*hc == 0) // last tile?
+        if (code != first) // last tile? (a left-cut tile is always the first entry)
           switch (8-hs) { case 7: *zb++ &= 0x7f;
             case 6: *zb++ &= 0x7f; case 5: *zb++ &= 0x7f; case 4: *zb++ &= 0x7f;
             case 3: *zb++ &= 0x7f; case 2: *zb++ &= 0x7f; case 1: *zb++ &= 0x7f;
@@ -1057,6 +1051,7 @@ static void DrawSpritesHiAS(unsigned char *sprited, int sh)
 
 // Forced tile drawing, without any masking and blank handling
 #define DrawTileForced(mask,yshift,ymask,hpcode,cache) {		\
+    (void)sh, (void)blank;						\
     if (code!=oldcode) {						\
       oldcode = code;							\
 									\
