@@ -186,6 +186,13 @@ int (*PicoDmaHook)(u32 source, int len, unsigned short **base, u32 *mask) = NULL
  * FIFOWrite pushes writes to the transfer queue. If it's a blocking write, 68k
  * is blocked if more than 4 FIFO writes are pending.
  * FIFORead executes a 68k read. 68k is blocked until the next transfer slot.
+ *
+ * NB the 68k cores bill an instruction's base cycles after its memory handlers
+ * return, so a VDP port access is stamped at the start-of-instruction cycle
+ * instead of the exact bus cycle. All FIFO timing here is therefore measured
+ * from that early clock, consistent with the rest of the core. That may lead
+ * to inaccuracy in some cases, e.g. the DMA speed test ROM reads a bit higher
+ * byte counts.
  */
 
 // NB code assumes fifo_* arrays have size 2^n
@@ -200,6 +207,7 @@ static struct VdpFIFO {
 
   unsigned short fifo_slot;   // last executed slot in current scanline
   unsigned short fifo_maxslot;// #slots in scanline
+  int fifo_lostslots;         // refresh slots lost for word DMA
 
   const unsigned short *fifo_cyc2sl;
   const unsigned short *fifo_sl2cyc;
@@ -213,6 +221,18 @@ enum { FQ_BYTE = 1, FQ_BGDMA = 2, FQ_FGDMA = 4 }; // queue flags, NB: BYTE = 1!
 // happen if the last op is a blocking acess to VDP, or for exceptions (e.g.irq)
 #define Cyc2Sl(vf,lc)   ((vf)->fifo_cyc2sl[(lc)/clkdiv])
 #define Sl2Cyc(vf,sl)   ((vf)->fifo_sl2cyc[sl]*clkdiv)
+
+static inline int FIFOMaxslot(struct VdpFIFO *vf)
+{
+  int maxslot = vf->fifo_maxslot;
+
+  // 1 slot lost after each refresh slot in word DMA while blanking
+  if (vf->fifo_ql &&
+      (vf->fifo_queue[vf->fifo_qx] & (FQ_FGDMA | FQ_BYTE)) == FQ_FGDMA)
+    maxslot -= vf->fifo_lostslots;
+
+  return maxslot;
+}
 
 // do the FIFO math
 static int AdvanceFIFOEntry(struct VdpFIFO *vf, struct PicoVideo *pv, int slots)
@@ -267,13 +287,17 @@ void PicoVideoFIFOSync(int cycles)
 {
   struct VdpFIFO *vf = &VdpFIFO;
   struct PicoVideo *pv = &Pico.video;
+  int max = FIFOMaxslot(vf);
   int slots, done;
 
   // calculate #slots since last executed slot
-  slots = Cyc2Sl(vf, cycles) - vf->fifo_slot;
-  if (slots <= 0 || !vf->fifo_ql) return;
+  slots = Cyc2Sl(vf, cycles);
+  if (slots > max)
+    slots = max;
+  if (slots <= vf->fifo_slot || !vf->fifo_ql) return;
 
   // advance FIFO queue by #done slots
+  slots -= vf->fifo_slot;
   done = slots;
   while (done > 0 && vf->fifo_ql) {
     int l = AdvanceFIFOEntry(vf, pv, done);
@@ -294,15 +318,17 @@ static int PicoVideoFIFODrain(int level, int cycles, int bgdma)
   unsigned ocyc = cycles;
   int bd = vf->fifo_queue[vf->fifo_qx] & bgdma;
   int burn = 0;
+  int maxslot;
 
   if (!(vf->fifo_ql && ((vf->fifo_total > level) | bd))) return 0;
 
   // process FIFO entries until low level is reached
-  while (vf->fifo_slot < vf->fifo_maxslot &&
-         vf->fifo_ql && ((vf->fifo_total > level) | bd)) {
+  for (maxslot = FIFOMaxslot(vf); vf->fifo_slot < maxslot && vf->fifo_ql &&
+         ((vf->fifo_total > level) | bd); maxslot = FIFOMaxslot(vf)) {
     int b = vf->fifo_queue[vf->fifo_qx] & FQ_BYTE;
     int c = vf->fifo_queue[vf->fifo_qx] >> 3;
     int cnt, slot;
+
     if (c == 0) {
       // stale/empty queue slot (e.g. after a DMA overlap reset)
       AdvanceFIFOEntry(vf, pv, 0);
@@ -312,9 +338,9 @@ static int PicoVideoFIFODrain(int level, int cycles, int bgdma)
     cnt = bd ? c : ((vf->fifo_total-level)<<b) - (c&b);
     slot = (c < cnt ? c : cnt) + vf->fifo_slot;
 
-    if (slot > vf->fifo_maxslot) {
+    if (slot > maxslot) {
       // target slot in later scanline, advance to eol
-      slot = vf->fifo_maxslot;
+      slot = maxslot;
     }
     if (slot > vf->fifo_slot) {
       // advance FIFO to target slot and CPU to cycles at that slot
@@ -376,8 +402,10 @@ int PicoVideoFIFOWrite(int count, int flags, unsigned sr_mask,unsigned sr_flags)
 
   pv->status = (pv->status & ~sr_mask) | sr_flags;
   vf->fifo_total += count * !(flags & FQ_BGDMA);
-  if (!vf->fifo_ql)
-    vf->fifo_slot = Cyc2Sl(vf, lc+7); // FIFO latency ~3 vdp slots
+  if (!vf->fifo_ql) {
+    int latency = 7; // FIFO latency ~3 vdp slots
+    vf->fifo_slot = Cyc2Sl(vf, lc+latency);
+  }
 
   // determine queue position for entry
   count <<= (flags & FQ_BYTE)+3;
@@ -447,9 +475,15 @@ void PicoVideoFIFOMode(int active, int h40)
   vf->fifo_cyc2sl = vdpcyc2sl[active][h40];
   vf->fifo_sl2cyc = vdpsl2cyc[active][h40];
   vf->fifo_hcounts = vdphcounts[h40];
+  // In blanked display the VDP still performs refresh. Those are already
+  // skipped, but a word-wide 68k->VRAM/CRAM/VSRAM DMA additionally loses
+  // the read slot right after each refresh, so 5/6 slots lost in H32/H40.
+  vf->fifo_lostslots = active ? 0 : (h40 ? sizeof(refslots40) : sizeof(refslots32));
   // recalculate FIFO slot for new mode
   vf->fifo_slot = Cyc2Sl(vf, lc);
-  vf->fifo_maxslot = Cyc2Sl(vf, slcpu);
+  // Cyc2Sl(slcpu) wraps into the next line and yields one slot too many.
+  // slcpu is the exclusive end of the line, so use the last valid cycle.
+  vf->fifo_maxslot = Cyc2Sl(vf, slcpu - 1);
 }
 
 // VDP memory rd/wr
@@ -549,7 +583,8 @@ static void DmaSlow(int len, u32 source)
     pvid->type, source, a, len, inc, (pvid->status&SR_VB)||!(pvid->reg[1]&0x40),
     SekCyclesDone(), SekPc);
 
-  SekCyclesBurnRun(PicoVideoFIFOWrite(len, FQ_FGDMA | (pvid->type == 1),
+  // type 1 is VRAM write, type 0 is VRAM read; treat both as byte-wide
+  SekCyclesBurnRun(PicoVideoFIFOWrite(len, FQ_FGDMA | !(pvid->type & ~1),
                               PVS_DMABG, SR_DMA | PVS_CPUWR));
   // short transfers might have been completely conveyed to FIFO, adjust state
   if ((pvid->status & SR_DMA) && VdpFIFO.fifo_total <= 4)
