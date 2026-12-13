@@ -1630,7 +1630,7 @@ static NOINLINE void host_instructions_updated(void *base, void *end, int force)
 	"3:	" : "+r"(base), "+r"(end), "=r"(step), "=r"(tmp) :: "$31");
 }
 #else
-#define host_instructions_updated(base, end, force) __builtin___clear_cache(base, end)
+#define host_instructions_updated(base, end, force) __builtin___clear_cache((char *)(base), (char *)(end))
 #endif
 
 // SH2 drc specific
