@@ -32,6 +32,11 @@
 extern "C" {
 #endif
 
+/* Extra cycles for an autovectored interrupt acknowledge on VPA hardware:
+ * the ack is an M6800 cycle synchronized to E (9-19 clocks) instead of the
+ * 4-clock IACK the 68000 manuals assume, so 44 becomes 49-59 on average +10. */
+#define M68K_VPA_ACK_EXTRA 10
+
 // ----------------------- 68000 CPU -----------------------
 #ifdef EMU_C68K
 #include <cpu/cyclone/Cyclone.h>

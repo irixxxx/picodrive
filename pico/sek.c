@@ -50,6 +50,7 @@ static int do_ack(int level)
 static int SekIntAck(int level)
 {
   PicoCpuCM68k.irq = do_ack(level);
+  PicoCpuCM68k.cycles -= M68K_VPA_ACK_EXTRA;
   return CYCLONE_INT_ACK_AUTOVECTOR;
 }
 
@@ -88,6 +89,7 @@ static int SekUnrecognizedOpcode()
 static int SekIntAckM68K(int level)
 {
   CPU_INT_LEVEL = do_ack(level) << 8;
+  CPU_INT_CYCLES += M68K_VPA_ACK_EXTRA;
   return M68K_INT_ACK_AUTOVECTOR;
 }
 
@@ -102,6 +104,7 @@ static int SekTasCallback(void)
 static void SekIntAckF68K(unsigned level)
 {
   PicoCpuFM68k.interrupts[0] = do_ack(level);
+  PicoCpuFM68k.io_cycle_counter -= M68K_VPA_ACK_EXTRA;
 }
 #endif
 

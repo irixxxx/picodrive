@@ -28,8 +28,8 @@
 
 #define USE_INT_ACK_CALLBACK        1
 
-#define INT_ACK_NEEDS_STUFF         0
-#define INT_ACK_CHANGES_CYCLES      0
+#define INT_ACK_NEEDS_STUFF         1
+#define INT_ACK_CHANGES_CYCLES      1
 
 #define USE_RESET_CALLBACK          1
 #define USE_UNRECOGNIZED_CALLBACK   1

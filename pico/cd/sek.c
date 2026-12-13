@@ -49,6 +49,7 @@ static int SekIntAckS68k(int level)
 
   elprintf(EL_INTS, "s68kACK %i -> %i", level, level_new);
   PicoCpuCS68k.irq = level_new;
+  PicoCpuCS68k.cycles -= M68K_VPA_ACK_EXTRA;
   return CYCLONE_INT_ACK_AUTOVECTOR;
 }
 
@@ -72,6 +73,7 @@ static int SekIntAckMS68k(int level)
   int level_new = new_irq_level(level);
   elprintf(EL_INTS, "s68kACK %i -> %i", level, level_new);
   CPU_INT_LEVEL = level_new << 8;
+  CPU_INT_CYCLES += M68K_VPA_ACK_EXTRA;
 #else
   CPU_INT_LEVEL = 0;
 #endif
@@ -86,6 +88,7 @@ static void SekIntAckFS68k(unsigned level)
   elprintf(EL_INTS, "s68kACK %i -> %i", level, level_new);
 #ifndef EMU_CORE_DEBUG
   PicoCpuFS68k.interrupts[0] = level_new;
+  PicoCpuFS68k.io_cycle_counter -= M68K_VPA_ACK_EXTRA;
 #else
   {
     extern int dbg_irq_level_sub;
