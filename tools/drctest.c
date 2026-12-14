@@ -31,6 +31,12 @@ u32 REGPARM(3) p32x_sh2_poll_memory8 (u32 a, u32 d, SH2 *s) { }
 u32 REGPARM(3) p32x_sh2_poll_memory16(u32 a, u32 d, SH2 *s) { }
 u32 REGPARM(3) p32x_sh2_poll_memory32(u32 a, u32 d, SH2 *s) { }
 
+// no wait model in this harness, so nothing is resolved at translation time
+int p32x_sh2_get_read_wait(u32 a, int size, SH2 *s) { return -1; }
+int p32x_sh2_read_direct(u32 a, int size, SH2 *s, u32 *d) { return 0; }
+
+void REGPARM(3) p32x_soc_write32(u32 a, u32 d, SH2 *s) { }
+
 int main(int argc, char *argv[])
 {
   FILE *f;

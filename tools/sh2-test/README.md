@@ -107,13 +107,13 @@ added the unshifted value. The three `emith_sh2_div1_step` macros now take
 `Rm` from the shifted temp when `Rm == Rn`, which is what the other backends
 and the interpreter do.
 
-`TAS.B @Rn` was wrong on i386 only, and only where T should be cleared. With
-no DRC_SR_REG, every memory access writes SR back to the context and drops the
-cached copy. TAS is the only instruction that changes SR between its read and
-its write, so the update went into a register the cache no longer owned and the
-write's reload put the old value back. The emit path now re-fetches SR after the
-read, so it is mapped and dirty again and the write's own writeback carries the
-new T.
+`TAS.B @Rn` was wrong on i386 only, and only where T should be cleared. Back
+then every memory access wrote SR back to the context and dropped the cached
+copy. TAS is the only instruction that changes SR between its read and its
+write, so the update went into a register the cache no longer owned and the
+write's reload put the old value back. The emit path re-fetches SR after the
+read, and the access stubs now keep the count in SR's static host register and
+publish it only around a handler call, so no value can be lost in between.
 
 ## Test format
 
