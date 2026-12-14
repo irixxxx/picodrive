@@ -2423,59 +2423,55 @@ static const u16 msh2_code[] = {
   // trap instructions
   0xaffe, // 200 bra <self>
   0x0009, // 202 nop
-  // have to wait a bit until m68k initial program finishes clearing stuff
-  // to avoid races with game SH2 code, like in Tempo
-  0xd406, // 204 mov.l   @(_m_ok,pc), r4
+  // no delay loop: the boot work before M_OK is billed in p32x_reset_sh2s(),
+  // which gives the m68k initial program the time it needs to finish clearing
+  // before game SH2 code runs (Tempo)
+  0xd404, // 204 mov.l   @(_m_ok,pc), r4
   0xc400, // 206 mov.b   @(h'0,gbr),r0
   0xc801, // 208 tst     #1, r0
-  0x8b0f, // 20a bf      cd_start
-  0xd105, // 20c mov.l   @(_cnt,pc), r1
-  0xd206, // 20e mov.l   @(_start,pc), r2
-  0x71ff, // 210 add     #-1, r1
-  0x4115, // 212 cmp/pl  r1
-  0x89fc, // 214 bt      -2
-  0x6043, // 216 mov     r4, r0
-  0xc208, // 218 mov.l   r0, @(h'20,gbr)
-  0x6822, // 21a mov.l   @r2, r8
-  0x482b, // 21c jmp     @r8
-  0x0009, // 21e nop
-  ('M'<<8)|'_', ('O'<<8)|'K', // 220 _m_ok
-  0x0001, 0x0000,             // 224 _cnt
-  0x2200, 0x03e0, // master start pointer in ROM
+  0x8b09, // 20a bf      cd_start
+  0xd203, // 20c mov.l   @(_start,pc), r2
+  0x6043, // 20e mov     r4, r0
+  0xc208, // 210 mov.l   r0, @(h'20,gbr)
+  0x6822, // 212 mov.l   @r2, r8
+  0x482b, // 214 jmp     @r8
+  0x0009, // 216 nop
+  ('M'<<8)|'_', ('O'<<8)|'K', // 218 _m_ok
+  0x2200, 0x03e0, // 21c master start pointer in ROM
   // cd_start:
-  0xd20d, // 22c mov.l   @(__cd_,pc), r2
-  0xc608, // 22e mov.l   @(h'20,gbr), r0
-  0x3200, // 230 cmp/eq  r0, r2
-  0x8bfc, // 232 bf      #-2
-  0xe000, // 234 mov     #0, r0
-  0xcf80, // 236 or.b    #0x80,@(r0,gbr)
-  0xd80b, // 238 mov.l   @(_start_cd,pc), r8 // 24000018
-  0xd30c, // 23a mov.l   @(_max_len,pc), r3
-  0x5b84, // 23c mov.l   @(h'10,r8), r11     // master vbr
-  0x5a82, // 23e mov.l   @(8,r8), r10        // entry
-  0x5081, // 240 mov.l   @(4,r8), r0         // len
-  0x5980, // 242 mov.l   @(0,r8), r9         // dst
-  0x3036, // 244 cmp/hi  r3,r0
-  0x8b00, // 246 bf      #1
-  0x6033, // 248 mov     r3,r0
-  0x7820, // 24a add     #0x20, r8
+  0xd20d, // 220 mov.l   @(__cd_,pc), r2
+  0xc608, // 222 mov.l   @(h'20,gbr), r0
+  0x3200, // 224 cmp/eq  r0, r2
+  0x8bfc, // 226 bf      #-2
+  0xe000, // 228 mov     #0, r0
+  0xcf80, // 22a or.b    #0x80,@(r0,gbr)
+  0xd80b, // 22c mov.l   @(_start_cd,pc), r8 // 24000018
+  0xd30c, // 22e mov.l   @(_max_len,pc), r3
+  0x5b84, // 230 mov.l   @(h'10,r8), r11     // master vbr
+  0x5a82, // 232 mov.l   @(8,r8), r10        // entry
+  0x5081, // 234 mov.l   @(4,r8), r0         // len
+  0x5980, // 236 mov.l   @(0,r8), r9         // dst
+  0x3036, // 238 cmp/hi  r3,r0
+  0x8b00, // 23a bf      #1
+  0x6033, // 23c mov     r3,r0
+  0x7820, // 23e add     #0x20, r8
   // ipl_copy:
-  0x6286, // 24c mov.l   @r8+, r2
-  0x2922, // 24e mov.l   r2, @r9
-  0x7904, // 250 add     #4, r9
-  0x70fc, // 252 add     #-4, r0
-  0x8800, // 254 cmp/eq  #0, r0
-  0x8bf9, // 256 bf      #-5
+  0x6286, // 240 mov.l   @r8+, r2
+  0x2922, // 242 mov.l   r2, @r9
+  0x7904, // 244 add     #4, r9
+  0x70fc, // 246 add     #-4, r0
+  0x8800, // 248 cmp/eq  #0, r0
+  0x8bf9, // 24a bf      #-5
   //
-  0x4b2e, // 258 ldc     r11, vbr
-  0x6043, // 25a mov     r4, r0              // M_OK
-  0xc208, // 25c mov.l   r0, @(h'20,gbr)
-  0x4a2b, // 25e jmp     @r10
-  0x0009, // 260 nop
-  0x0009, // 262 nop          //     pad
-  ('_'<<8)|'C', ('D'<<8)|'_', // 264 __cd_
-  0x2400, 0x0018,             // 268 _start_cd
-  0x0001, 0xffe0,             // 26c _max_len
+  0x4b2e, // 24c ldc     r11, vbr
+  0x6043, // 24e mov     r4, r0              // M_OK
+  0xc208, // 250 mov.l   r0, @(h'20,gbr)
+  0x4a2b, // 252 jmp     @r10
+  0x0009, // 254 nop
+  0x0009, // 256 nop          //     pad
+  ('_'<<8)|'C', ('D'<<8)|'_', // 258 __cd_
+  0x2400, 0x0018,             // 25c _start_cd
+  0x0001, 0xffe0,             // 260 _max_len
 };
 
 static const u16 ssh2_code[] = {
@@ -2585,9 +2581,6 @@ static void get_bios(void)
 
     // startup code
     memcpy(&Pico32xMem->sh2_rom_m.b[0x200], msh2_code, sizeof(msh2_code));
-    if (!Pico.m.ncart_in && (PicoIn.AHW & PAHW_MCD))
-      // hack for MSU games (adjust delay loop for copying the MSU code to sub)
-      Pico32xMem->sh2_rom_m.w[0x224/2] = 0x0090;
   }
 
   // SSH2
