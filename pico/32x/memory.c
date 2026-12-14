@@ -2873,6 +2873,15 @@ void PicoMemSetup32x(void)
   sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x20/2,
     P32X_BUS_BURN(P32X_CS0_CLOCKS), P32X_BUS_BURN(P32X_CS0_CLOCKS),
     P32X_BUS_BURN(P32X_CS0_CLOCKS));
+  // cart: a write drives the bus for a full access just like a read, the ROM
+  // simply ignores it. Writes are write-through, so the cached window and its
+  // cache-through alias cost the same, and a 32 bit store is two 16 bit cycles.
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x02/2,
+    P32X_BUS_BURN(P32X_ROM_CLOCKS), P32X_BUS_BURN(P32X_ROM_CLOCKS),
+    P32X_BUS_BURN(P32X_ROM32_CLOCKS));
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x22/2,
+    P32X_BUS_BURN(P32X_ROM_CLOCKS), P32X_BUS_BURN(P32X_ROM_CLOCKS),
+    P32X_BUS_BURN(P32X_ROM32_CLOCKS));
   sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x04/2,
     P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS), P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS),
     P32X_BUS_BURN(P32X_DRAM_WR32_CLOCKS));
