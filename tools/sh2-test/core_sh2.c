@@ -174,6 +174,12 @@ u32 REGPARM(2) p32x_sh2_read32(u32 a, SH2 *sh2)
 	return bus_read(a, 4);
 }
 
+u32 REGPARM(2) p32x_sh2_fetch16(u32 a, SH2 *sh2)
+{
+	(void)sh2;
+	return bus_read(a, 2);
+}
+
 void REGPARM(3) p32x_sh2_write8(u32 a, u32 d, SH2 *sh2)
 {
 	(void)sh2;

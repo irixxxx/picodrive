@@ -2713,15 +2713,11 @@ static int emit_get_rbase_and_offs(SH2 *sh2, sh2_reg_e r, int rmode, s32 *offs)
   return emit_get_addr_base(sh2, a + *offs, offs);
 }
 
-// Bus waits of the reads resolved at translation time, batched into the block's
-// cycle count. FLUSH_CYCLES() applies them where SR must be visible (call,
-// branch, block exit).
+// Bus waits of statically resolved reads (the cached wait of the CCR mode, see
+// pico/32x/bus.h) are batched into the block's cycle count; FLUSH_CYCLES()
+// applies them where SR is visible and a static read costs no host insns.
 static int drc_pending_burn;
 
-// burn a bus wait count known at translation time (the cache mode CCR selects
-// now; the tcache is flushed when it changes). Don't emit anything per access:
-// batch it with the instruction cycles the DRC already defers to FLUSH_CYCLES()
-// (handler calls, branches, block exits), so a static read costs no host insns.
 static void emit_burn_cycles_imm(int n)
 {
   if (n > 0)

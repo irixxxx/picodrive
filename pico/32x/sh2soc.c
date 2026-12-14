@@ -527,6 +527,11 @@ void REGPARM(3) sh2_peripheral_write16(u32 a, u32 d, SH2 *sh2)
     p32x_timer_recalc(sh2);
   } else {
     r[MEM_BE2(a / 2)] = d;
+    if (a == 0x092) {
+      // 16-bit CCR writes take the low byte, matching Mednafen
+      PREG8(r, 0x92) = d;
+      Pico32xSetCCR(sh2->is_slave, PREG8(r, 0x92));
+    }
     if (a == 0x0e2) {
       p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
       p32x_timer_recalc(sh2);
