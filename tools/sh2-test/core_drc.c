@@ -124,6 +124,25 @@ void plat_drc_jit_protect(int writable)
 #endif
 }
 
+// no compile-time read folding in this harness: its bus has no wait model
+
+int p32x_sh2_get_read_wait(u32 a, int size, SH2 *sh2)
+{
+	(void)a;
+	(void)size;
+	(void)sh2;
+	return -1;
+}
+
+int p32x_sh2_read_direct(u32 a, int size, SH2 *sh2, u32 *d)
+{
+	(void)a;
+	(void)size;
+	(void)sh2;
+	(void)d;
+	return 0;
+}
+
 int p32x_sh2_mem_is_rom(u32 a, SH2 *sh2)
 {
 	(void)a;
@@ -209,6 +228,12 @@ u32 REGPARM(2) p32x_sh2_read32(u32 a, SH2 *sh2)
 	return data_read(a, 4);
 }
 
+u32 REGPARM(2) p32x_sh2_fetch16(u32 a, SH2 *sh2)
+{
+	(void)sh2;
+	return data_read(a, 2);
+}
+
 void REGPARM(3) p32x_sh2_write8(u32 a, u32 d, SH2 *sh2)
 {
 	(void)sh2;
@@ -225,6 +250,11 @@ void REGPARM(3) p32x_sh2_write32(u32 a, u32 d, SH2 *sh2)
 {
 	(void)sh2;
 	data_write(a, d, 4);
+}
+
+void REGPARM(3) p32x_soc_write32(u32 a, u32 d, SH2 *sh2)
+{
+	p32x_sh2_write32(a, d, sh2);
 }
 
 u32 REGPARM(3) p32x_sh2_poll_memory8(u32 a, u32 d, SH2 *sh2)
@@ -262,8 +292,8 @@ void *p32x_sh2_get_mem_ptr(u32 a, u32 *mask, SH2 *sh2)
 
 static sh2_memmap read8_map[MAP_ENTRIES], read16_map[MAP_ENTRIES],
 	read32_map[MAP_ENTRIES];
-static const void *write8_map[MAP_ENTRIES], *write16_map[MAP_ENTRIES],
-	*write32_map[MAP_ENTRIES];
+static sh2_memmap write8_map[MAP_ENTRIES], write16_map[MAP_ENTRIES],
+	write32_map[MAP_ENTRIES];
 
 static void map_init(void)
 {
@@ -275,9 +305,10 @@ static void map_init(void)
 		read32_map[i].addr = ((uptr)p32x_sh2_read32 >> 1) | MAP_FLAG;
 		read8_map[i].mask = read16_map[i].mask = read32_map[i].mask = 0;
 
-		write8_map[i] = (const void *)p32x_sh2_write8;
-		write16_map[i] = (const void *)p32x_sh2_write16;
-		write32_map[i] = (const void *)p32x_sh2_write32;
+		write8_map[i].addr = ((uptr)p32x_sh2_write8 >> 1) | MAP_FLAG;
+		write16_map[i].addr = ((uptr)p32x_sh2_write16 >> 1) | MAP_FLAG;
+		write32_map[i].addr = ((uptr)p32x_sh2_write32 >> 1) | MAP_FLAG;
+		write8_map[i].mask = write16_map[i].mask = write32_map[i].mask = 0;
 	}
 
 	sh2s[0].read8_map = read8_map;

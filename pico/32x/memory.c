@@ -1969,8 +1969,10 @@ typedef void REGPARM(3) (sh2_write_handler)(u32 a, u32 d, SH2 *sh2);
 
 // The cache model, the fill costs and the miss rates are in bus.h.
 
-// CCR: CE (bit 0) enables the cache.
+// CCR: CE (bit 0) enables the cache, TW (bit 3) makes ways 0/1 a 2 kbyte 2-way
+// cache. The other bits do not change a wait.
 #define P32X_CCR_CE 0x01
+#define P32X_CCR_TW 0x08
 
 // CCR as last applied to that SH2's maps, -1 until Pico32xSetCCR() runs.
 static int sh2_map_ccr[2] = { -1, -1 };
@@ -2106,8 +2108,14 @@ void REGPARM(3) p32x_soc_write32(u32 a, u32 d, SH2 *sh2)
 // folded in from no_polling before the handler and parked back after it
 #define IP_COMBINE_SR(sh2) \
   sh2->sr |= (sh2->icount << 12) | (sh2->no_polling)
+// a handler can bill a bus wait into SR or end the run through sh2_end_run(),
+// both only lower the count, so take the lower of the SR copy and icount:
+// restoring SR's copy unconditionally would undo the end of run while
+// cycles_timeslice keeps its deduction and bill that slice again
 #define IP_SPLIT_SR(sh2) do { \
-  sh2->icount = (int32_t)sh2->sr >> 12; \
+  int left_ = (int32_t)sh2->sr >> 12; \
+  if (left_ < sh2->icount) \
+    sh2->icount = left_; \
   sh2->no_polling = (sh2->sr & SH2_NO_POLLING); \
   sh2->sr &= 0x3f3; \
 } while (0)
@@ -2254,13 +2262,20 @@ int p32x_sh2_get_read_wait(u32 a, int size, SH2 *sh2)
     return -1;
 
 #if P32X_DRC_ASSUME_CACHE_ON
-  // Cached data areas only: 0x04/0x06. The 0x24/0x26 mirror is cache-through
-  // and keeps the uncached waits.
-  switch (idx) {
-  case 0x04/2:
-    return P32X_DRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K);
-  case 0x06/2:
-    return P32X_SDRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K);
+  // The cached mirrors only: cart 0x02, DRAM 0x04, SDRAM 0x06. The 0x22/0x24/
+  // 0x26 windows are cache-through and keep the uncached waits. Baked whatever
+  // CE says (see bus.h), with the rate CCR selects now.
+  if (sh2_map_ccr[sh2->is_slave] >= 0) {
+    int bp = (sh2_map_ccr[sh2->is_slave] & P32X_CCR_TW)
+      ? P32X_CACHE_MISS_BP_2K : P32X_CACHE_MISS_BP_4K;
+    switch (idx) {
+    case 0x02/2:
+      return P32X_ROM_RD_CACHE_ON(bp);
+    case 0x04/2:
+      return P32X_DRAM_RD_CACHE_ON(bp);
+    case 0x06/2:
+      return P32X_SDRAM_RD_CACHE_ON(bp);
+    }
   }
 #endif
   return mm->wait >> 12;
@@ -2643,49 +2658,57 @@ static void sh2_map_set_wait(sh2_memmap *m8, sh2_memmap *m16, sh2_memmap *m32,
   m32[idx].wait = w32 << 12;
 }
 
-
 void Pico32xSetCCR(int slave, int ccr)
 {
   sh2_memmap *read8_map, *read16_map, *read32_map;
-  int en;
+  int bp, en, rom, rom32, dram, dram32, sdram;
 
-  ccr &= P32X_CCR_CE;
+  ccr &= P32X_CCR_CE | P32X_CCR_TW;
   if (sh2_map_ccr[slave] == ccr)
     return;
   sh2_map_ccr[slave] = ccr;
   en = ccr & P32X_CCR_CE;
+  bp = (ccr & P32X_CCR_TW) ? P32X_CACHE_MISS_BP_2K : P32X_CACHE_MISS_BP_4K;
+
+  // No tcache drop here, a static read keeps the cached wait of the mode
+  // selected when its block was translated, see P32X_DRC_ASSUME_CACHE_ON.
+  // Every title measured enables the cache at boot and none clears it later,
+  // and TW is either never set or set before the hot code is compiled.
+
+  if (en) {
+    // mean of a hit and a line fill, for the geometry CCR selects
+    rom = rom32 = P32X_ROM_RD_CACHE_ON(bp);
+    dram = dram32 = P32X_DRAM_RD_CACHE_ON(bp);
+    sdram = P32X_SDRAM_RD_CACHE_ON(bp);
+  } else {
+    // cache off: every access takes the bus
+    rom    = P32X_BUS_BURN(P32X_ROM_CLOCKS);
+    rom32  = P32X_BUS_BURN(P32X_ROM32_CLOCKS);
+    dram   = P32X_BUS_BURN(P32X_DRAM_RD_CLOCKS);
+    dram32 = P32X_BUS_BURN(P32X_DRAM_RD32_CLOCKS);
+    sdram  = P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS);
+  }
 
   read8_map  = slave ? ssh2_read8_map  : msh2_read8_map;
   read16_map = slave ? ssh2_read16_map : msh2_read16_map;
   read32_map = slave ? ssh2_read32_map : msh2_read32_map;
 
-  // cart: same wait through both windows
+  // cart: 0x02000000 is cached, so a read pays the mean line fill; 0x22000000
+  // is its cache-through alias and never fills.
   sh2_map_set_wait(read8_map, read16_map, read32_map, 0x02 / 2,
-    P32X_BUS_BURN(P32X_ROM_CLOCKS), P32X_BUS_BURN(P32X_ROM_CLOCKS),
-    P32X_BUS_BURN(P32X_ROM32_CLOCKS));
+    rom, rom, rom32);
   sh2_map_set_wait(read8_map, read16_map, read32_map, 0x22 / 2,
     P32X_BUS_BURN(P32X_ROM_CLOCKS), P32X_BUS_BURN(P32X_ROM_CLOCKS),
     P32X_BUS_BURN(P32X_ROM32_CLOCKS));
 
-  // cache-on: a hit has no latency, bill the miss cost averaged over accesses.
-  // The cache-through mirror always pays the uncached wait.
+  // 0x04/0x06 are the cached windows, 0x24/0x26 their cache-through mirrors
   sh2_map_set_wait(read8_map, read16_map, read32_map, 0x04 / 2,
-    en ? P32X_DRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K)
-       : P32X_BUS_BURN(P32X_DRAM_RD_CLOCKS),
-    en ? P32X_DRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K)
-       : P32X_BUS_BURN(P32X_DRAM_RD_CLOCKS),
-    en ? P32X_DRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K)
-       : P32X_BUS_BURN(P32X_DRAM_RD32_CLOCKS));
+    dram, dram, dram32);
   sh2_map_set_wait(read8_map, read16_map, read32_map, 0x24 / 2,
     P32X_BUS_BURN(P32X_DRAM_RD_CLOCKS), P32X_BUS_BURN(P32X_DRAM_RD_CLOCKS),
     P32X_BUS_BURN(P32X_DRAM_RD32_CLOCKS));
   sh2_map_set_wait(read8_map, read16_map, read32_map, 0x06 / 2,
-    en ? P32X_SDRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K)
-       : P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS),
-    en ? P32X_SDRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K)
-       : P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS),
-    en ? P32X_SDRAM_RD_CACHE_ON(P32X_CACHE_MISS_BP_4K)
-       : P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS));
+    sdram, sdram, sdram);
   sh2_map_set_wait(read8_map, read16_map, read32_map, 0x26 / 2,
     P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS), P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS),
     P32X_BUS_BURN(P32X_SDRAM_RD_CLOCKS));
@@ -2897,7 +2920,7 @@ void PicoMemSetup32x(void)
   ssh2.write16_tab = ssh2_write16_map;
   ssh2.write32_tab = ssh2_write32_map;
 
-  // rebuild the maps with this mode's wait cycles
+  // rebuild the maps with the reset CCR (cache off)
   sh2_map_ccr[0] = sh2_map_ccr[1] = -1;
   Pico32xSetCCR(0, 0);
   Pico32xSetCCR(1, 0);

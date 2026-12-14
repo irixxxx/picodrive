@@ -39,15 +39,24 @@
 #define P32X_VDP_EXTRA_BURN \
   (P32X_BUS_BURN(P32X_VDP_CLOCKS) - P32X_BUS_BURN(P32X_CS0_CLOCKS))
 
-
-/* SH7604 cache: a hit costs the cycle the core already bills, a miss fills the
- * whole 16-byte line. One wait per access cannot hold both, so the maps bill
- * the mean: miss rate * line fill. The fill is what the bus above charges:
- * SDRAM bursts the line in 12 clocks, DRAM and the cart move one longword per
- * transfer, so four of them. The rates are 16-byte line averages for
- * general-purpose code, 8.68% for 4k/4-way and 12.23% for 2k/2-way (Hill and
- * Smith 1989, table III). TW is not tracked yet, so the cached waits use the
- * 4-way rate.
+/* ------------------------------------------------------------------------
+ * SH7604 cache
+ *
+ * 4 kbytes, 64 sets of 16 bytes, 4-way, write-through (manual 8.1). Cached
+ * areas alias at +0x20000000, the data array at 0xc0000000, 0x40000000+addr
+ * purges. A hit costs the cycle the core already billed, a miss fills the line.
+ *
+ * CCR 0xfffffe92 (manual 8.2): bit 3 TW makes ways 0/1 a 2 kbyte 2-way cache,
+ * bit 0 CE enables the cache. Lines stay 16 bytes either way, so the two only
+ * change the miss rate. A map entry cannot hold a hit and a miss, so the maps
+ * bill the mean: miss rate * fill, where the fill is what the bus above
+ * charges - SDRAM bursts the line in 12 clocks, DRAM and the cart move one
+ * longword per transfer, so four of them. Rates for general-purpose code,
+ * 8.68% for 4k/4-way and 12.23% for 2k/2-way (Hill and Smith 1989, table III);
+ * an inner loop reuses its lines more often, a framebuffer stream almost never.
+ *
+ * The mean is not a latency: a DRAM miss really stalls 56 clocks and this
+ * bills 5, so aggregate timing comes out right and stalls do not.
  *
  * Sources:
  *  SH7604 manual 5.2, 8.1-8.2, 8.4, 8.5.4
@@ -69,7 +78,7 @@
  *   https://minds.wisconsin.edu/bitstream/handle/1793/9678/file_1.pdf
  *  measured 1.49-1.50 clocks per cached load, 25MHz SH7604-class part
  *   https://doi.org/10.5281/zenodo.23477987
- */
+ * ------------------------------------------------------------------------ */
 
 #define P32X_CACHE_LINE_BYTES 16
 #define P32X_CACHE_SETS       64
@@ -82,7 +91,7 @@
 #define P32X_ROM_FILL_BURN \
   ((P32X_CACHE_LINE_BYTES / 4) * P32X_ROM32_CLOCKS - P32X_INS_CYCLE)
 
-/* miss rate in percent * 100, 16-byte line averages */
+/* miss rate in percent * 100, CCR.TW picks one, see Pico32xSetCCR() */
 #define P32X_CACHE_MISS_BP_4K 868   /* 8.68%, 4 kbyte, 4-way */
 #define P32X_CACHE_MISS_BP_2K 1223  /* 12.23%, 2 kbyte, 2-way */
 
@@ -101,9 +110,9 @@
 #error "cache-on wait does not fit the sh2_memmap wait word"
 #endif
 
-/* The DRC bakes read waits into compiled blocks. Assume CCR.CE stays set:
- * compile the cached mirror cache-on so a CCR write need not drop the
- * tcache. Define to 0 for exact per-mode compilation. */
+/* A static read bakes the cached wait of the mode CCR selects when its block is
+ * translated, so a CCR write does not drop the tcache. Define to 0 to take the
+ * wait from the map instead, which Pico32xSetCCR() keeps current. */
 #ifndef P32X_DRC_ASSUME_CACHE_ON
 #define P32X_DRC_ASSUME_CACHE_ON 1
 #endif

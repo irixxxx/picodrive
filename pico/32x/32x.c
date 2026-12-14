@@ -186,6 +186,11 @@ void p32x_reset_sh2s(void)
   sh2_peripheral_reset(&ssh2);
   msh2.state = ssh2.state = 0;
 
+  // CCR is back at its reset value and the maps and DRC have to follow it;
+  // the emulated-BIOS block below then sets what the BIOS would have left.
+  Pico32xSetCCR(0, PREG8(msh2.peri_regs, 0x92));
+  Pico32xSetCCR(1, PREG8(ssh2.peri_regs, 0x92));
+
   // if we don't have BIOS set, perform it's work here.
   // MSH2
   if (p32x_bios_m == NULL) {
