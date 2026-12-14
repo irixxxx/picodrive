@@ -32,59 +32,46 @@ void sh2_drc_flush_range(u32 addr, u32 size);
 u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc,
 		u32 *base_literals, u32 *end_literals);
 
-#if defined(DRC_SH2) && defined(__GNUC__) && !defined(__clang__)
-// direct access to some host CPU registers used by the DRC if gcc is used.
-// XXX MUST match SHR_SR definitions in cpu/drc/emit_*.c; should be moved there
-// XXX yuck, there's no portable way to determine register size. Use long long
-//     if target is 64 bit and data model is ILP32 or LLP64(windows), else long
-#if defined(__arm__)
-#define	DRC_SR_REG	"r10"
-#define DRC_REG_LL	0	// 32 bit
-#elif defined(__aarch64__)
-#define	DRC_SR_REG	"r28"
-#define DRC_REG_LL	(__ILP32__ || _WIN32)
-#elif defined(__mips__)
-#define	DRC_SR_REG	"s6"
-#define DRC_REG_LL	(_MIPS_SZPTR > _MIPS_SZLONG) // (_MIPS_SIM == _ABIN32)
-#elif defined(__riscv__) || defined(__riscv)
-#define	DRC_SR_REG	"s11"
-#define DRC_REG_LL	0	// no ABI for (__ILP32__ && __riscv_xlen != 32)
-#elif defined(__powerpc__) || defined(__ppc__) || defined(__PPC__)
-#define	DRC_SR_REG	"r28"
-#define DRC_REG_LL	0	// no ABI for __ILP32__
-//i386 only has 8 registers and reserving one of them causes too much spilling
-//#elif defined(__i386__)
-//#define	DRC_SR_REG	"edi"
-//#define DRC_REG_LL	0	// 32 bit
-#elif defined(__x86_64__)
-#define	DRC_SR_REG	"rbx"
-#define DRC_REG_LL	(__ILP32__ || _WIN32)
-#endif
-#endif
+#include "drc_sr.h"
 
 #ifdef DRC_SR_REG
-// XXX this is more clear but produces too much overhead for slow platforms
-extern void REGPARM(1) (*sh2_drc_save_sr)(SH2 *sh2);
-extern void REGPARM(1) (*sh2_drc_restore_sr)(SH2 *sh2);
+// The pinned SR register belongs to the SH2 whose generated code runs; a nested
+// run installs its own and restores it on exit. Code that may run while the DRC
+// owns SR uses these accessors, everything else the context copy, which
+// sh2_execute_drc() and the IRQ path keep current.
+extern SH2 *sh2_drc_owner;
 
-// NB: sh2_sr MUST have register size if optimizing with -O3 (-fif-conversion)
-#if DRC_REG_LL
-#define	DRC_DECLARE_SR	register long long	_sh2_sr asm(DRC_SR_REG)
-#else
-#define	DRC_DECLARE_SR	register long		_sh2_sr asm(DRC_SR_REG)
-#endif
-
-// NB: save/load SR register only needed when DRC is executing
-#define DRC_SAVE_SR(sh2) \
-    if (likely(sh2->state & SH2_IN_DRC)) \
-	sh2->sr = (s32)_sh2_sr;
-//      host_call(sh2_drc_save_sr, (SH2 *))(sh2)
-#define DRC_RESTORE_SR(sh2) \
-    if (likely(sh2->state & SH2_IN_DRC)) \
-	_sh2_sr = (s32)sh2->sr;
-//      host_call(sh2_drc_restore_sr, (SH2 *))(sh2)
+#define SH2_SR_CUR(sh2) \
+    ((s32)((sh2) == sh2_drc_owner ? (s32)_sh2_sr : (s32)(sh2)->sr))
+#define SH2_SR_SET(sh2, v) do { \
+    if ((sh2) == sh2_drc_owner) \
+	_sh2_sr = (s32)(v); \
+    else \
+	(sh2)->sr = (v); \
+} while (0)
 #else
 #define	DRC_DECLARE_SR
+#define SH2_SR_CUR(sh2) ((s32)(sh2)->sr)
+#define SH2_SR_SET(sh2, v) ((sh2)->sr = (v))
+#endif
+
+// Bus waits go to the SR cycle count, which the DRC holds in a host register
+// (this needs DRC_DECLARE_SR), so billing costs no memory traffic.
+#define sh2_burn_cycles(sh2, n) \
+    SH2_SR_SET(sh2, SH2_SR_CUR(sh2) - ((n) << 12))
+
+// C that reads the context copy directly (save states, register handlers) needs
+// the count published; only the owner of the pinned register can do that.
+#ifdef DRC_SR_REG
+#define DRC_SAVE_SR(sh2) do { \
+    if ((sh2) == sh2_drc_owner) \
+	(sh2)->sr = (s32)_sh2_sr; \
+} while (0)
+#define DRC_RESTORE_SR(sh2) do { \
+    if ((sh2) == sh2_drc_owner) \
+	_sh2_sr = (s32)(sh2)->sr; \
+} while (0)
+#else
 #define DRC_SAVE_SR(sh2)
 #define DRC_RESTORE_SR(sh2)
 #endif

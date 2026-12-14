@@ -6,6 +6,9 @@
  * This work is licensed under the terms of MAME license.
  * See COPYING file in the top-level directory.
  */
+#include <cpu/sh2/drc_sr.h>
+DRC_DECLARE_SR;
+
 #include "../pico_int.h"
 #include "../sound/ym2612.h"
 #include <cpu/sh2/compiler.h>
@@ -39,8 +42,12 @@ void p32x_update_irls(SH2 *active_sh2, unsigned int m68k_cycles)
   if ((Pico32x.regs[0] & (P32XS_nRES|P32XS_ADEN)) != (P32XS_nRES|P32XS_ADEN))
     return;
 
-  if (active_sh2 != NULL)
+  if (active_sh2 != NULL) {
+    // publish the live SR for the irq dispatch below: the DRC owns the pinned
+    // register, so the context copy need not hold the I mask the SH2 runs with
+    active_sh2->sr = SH2_SR_CUR(active_sh2);
     m68k_cycles = sh2_cycles_done_m68k(active_sh2);
+  }
 
   // find top bit = highest irq number (0 <= irl <= 14/2) by binary search
 

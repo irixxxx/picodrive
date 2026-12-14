@@ -40,6 +40,9 @@ void sh2_finish(SH2 *sh2)
 #endif
 }
 
+// The context copy of SR is current here: p32x_update_irls() publishes the
+// active SH2's live SR before dispatching interrupts, and sh2_do_irq() only
+// runs for a non-running SH2 (or from the interpreter).
 void sh2_reset(SH2 *sh2)
 {
 	sh2->pc = p32x_sh2_read32(0, sh2);

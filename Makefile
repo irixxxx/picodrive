@@ -466,10 +466,12 @@ pico/cd/LC89510.o: CFLAGS += -fno-strict-aliasing
 pico/cd/gfx_cd.o: CFLAGS += -fno-strict-aliasing
 ifeq (1,$(use_sh2drc))
 ifneq (,$(findstring -flto,$(CFLAGS)))
-# if using the DRC, memory and sh2soc directly use the DRC register for SH2 SR
+# if using the DRC, the 32X SoC files directly use the DRC register for SH2 SR
 # to avoid saving and reloading it. However, this collides with the use of LTO.
 pico/32x/memory.o: CFLAGS += -fno-lto
 pico/32x/sh2soc.o: CFLAGS += -fno-lto
+pico/32x/32x.o: CFLAGS += -fno-lto
+pico/32x/pwm.o: CFLAGS += -fno-lto
 cpu/sh2/compiler.o: CFLAGS += -fno-lto
 endif
 ifneq (,$(filter mips64%, $(ARCH))$(filter %mips32r2, $(CFLAGS)))

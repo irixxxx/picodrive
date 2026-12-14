@@ -6,7 +6,11 @@
  * This work is licensed under the terms of MAME license.
  * See COPYING file in the top-level directory.
  */
+#include <cpu/sh2/drc_sr.h>
+DRC_DECLARE_SR;
+
 #include "../pico_int.h"
+#include <cpu/sh2/compiler.h>
 
 static struct {
   int cycles;

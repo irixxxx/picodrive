@@ -27,6 +27,9 @@
  * - better constant propagation
  * - bug fixing
  */
+#include "drc_sr.h"
+DRC_DECLARE_SR;
+
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -511,8 +514,7 @@ static guest_reg_t guest_regs[SH2_REGS];
 // generated functions called from C, to be called only through host_call()
 static void REGPARM(1) (*sh2_drc_entry)(SH2 *sh2);
 #ifdef DRC_SR_REG
-void REGPARM(1) (*sh2_drc_save_sr)(SH2 *sh2);
-void REGPARM(1) (*sh2_drc_restore_sr)(SH2 *sh2);
+SH2 *sh2_drc_owner;
 #endif
 
 // generated DRC helper functions, only called from generated code via emith_call*()
@@ -5564,24 +5566,6 @@ static void sh2_generate_utils(void)
   emith_jump(sh2_drc_dispatcher);
   emith_flush();
 
-#ifdef DRC_SR_REG
-  // sh2_drc_save_sr(SH2 *sh2)
-  sh2_drc_save_sr = (void *)tcache_ptr;
-  tmp = rcache_get_reg(SHR_SR, RC_GR_READ, NULL);
-  emith_write_r_r_offs(tmp, arg0, SHR_SR * 4);
-  rcache_invalidate();
-  emith_ret();
-  emith_flush();
-
-  // sh2_drc_restore_sr(SH2 *sh2)
-  sh2_drc_restore_sr = (void *)tcache_ptr;
-  tmp = rcache_get_reg(SHR_SR, RC_GR_WRITE, NULL);
-  emith_read_r_r_offs(tmp, arg0, SHR_SR * 4);
-  rcache_flush();
-  emith_ret();
-  emith_flush();
-#endif
-
 #ifdef PDB_NET
   // debug
   #define MAKE_READ_WRAPPER(func) { \
@@ -5643,10 +5627,6 @@ static void sh2_generate_utils(void)
   host_dasm_new_symbol(sh2_drc_read8_poll);
   host_dasm_new_symbol(sh2_drc_read16_poll);
   host_dasm_new_symbol(sh2_drc_read32_poll);
-#ifdef DRC_SR_REG
-  host_dasm_new_symbol(sh2_drc_save_sr);
-  host_dasm_new_symbol(sh2_drc_restore_sr);
-#endif
 #endif
 
 #if DRC_DEBUG
@@ -5736,6 +5716,9 @@ void sh2_drc_wcheck_da(u32 a, unsigned len, SH2 *sh2)
 int sh2_execute_drc(SH2 *sh2c, int cycles)
 {
   int ret_cycles;
+#ifdef DRC_SR_REG
+  SH2 *prev_owner = sh2_drc_owner;
+#endif
 
   // cycles are kept in SHR_SR unused bits (upper 20)
   // bit11 contains T saved for delay slot
@@ -5747,10 +5730,25 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
 #endif
 
   sh2c->state |= SH2_IN_DRC;
+#ifdef DRC_SR_REG
+  // a nested run saves the owner's SR on the host stack in the generated
+  // entry. Publish it first so C code can still see it, and make the new
+  // context the owner of the pinned register.
+  if (prev_owner)
+    prev_owner->sr = (s32)_sh2_sr;
+  sh2_drc_owner = sh2c;
+#endif
   // tcache is executable whenever generated code runs: it's only writable
   // while a writer has it switched, and every writer (block compile, link
   // patching, flush, init) restores the executable mode before returning.
   host_call(sh2_drc_entry, (SH2 *))(sh2c);
+#ifdef DRC_SR_REG
+  // the generated exit restored the previous owner's SR. Pick up changes C
+  // made to its context while the nested run was active.
+  if (prev_owner)
+    _sh2_sr = (s32)prev_owner->sr;
+  sh2_drc_owner = prev_owner;
+#endif
   sh2c->state &= ~SH2_IN_DRC;
 
   // TODO: irq cycles
