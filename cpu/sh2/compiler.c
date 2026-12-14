@@ -220,15 +220,15 @@ static void REGPARM(3) *sh2_drc_log_entry(void *block, SH2 *sh2, u32 sr)
   if (block != NULL) {
 #if defined PDB
     dbg(8, "= %csh2 enter %08x %p, c=%d", sh2->is_slave?'s':'m',
-      sh2->pc, block, ((signed int)sr >> 12)+1);
+      sh2->pc, block, SH2_DRC_CYCLES(sr));
     pdb_step(sh2, sh2->pc);
 #elif (DRC_DEBUG & 8)
     if (lastpc != sh2->pc) {
       if (lastcnt)
         dbg(8, "= %csh2 enter %08x %p (%d times), c=%d", sh2->is_slave?'s':'m',
-          lastpc, lastblock, lastcnt, (signed int)sr >> 12);
+          lastpc, lastblock, lastcnt, SH2_DRC_CYCLES(sr));
       dbg(8, "= %csh2 enter %08x %p, c=%d", sh2->is_slave?'s':'m',
-        sh2->pc, block, (signed int)sr >> 12);
+        sh2->pc, block, SH2_DRC_CYCLES(sr));
       lastpc = sh2->pc;
       lastblock = block;
       lastcnt = 0;
@@ -5738,8 +5738,10 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
   // cycles are kept in SHR_SR unused bits (upper 20)
   // bit11 contains T saved for delay slot
   // others are usual SH2 flags
+  // The run is seeded one cycle low so the generated cycle test is a plain
+  // sign test, see SH2_DRC_CYCLES() in cpu/sh2/sh2.h.
   sh2c->sr &= 0x3f3;
-  sh2c->sr |= (cycles-1) << 12;
+  sh2c->sr |= SH2_DRC_CYCLES_SEED(cycles);
 #if (DRC_DEBUG & 8)
   lastpc = lastcnt = 0;
 #endif
@@ -5767,17 +5769,18 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
   sh2c->state &= ~SH2_IN_DRC;
 
   // TODO: irq cycles
-  ret_cycles = (int32_t)sh2c->sr >> 12;
-  if (ret_cycles >= 0)
+  ret_cycles = SH2_DRC_CYCLES(sh2c->sr);
+  if (ret_cycles > 0)
     dbg(1, "warning: drc returned with cycles: %d, pc %08x", ret_cycles, sh2c->pc);
 #if (DRC_DEBUG & 8)
   if (lastcnt)
     dbg(8, "= %csh2 enter %08x %p (%d times), c=%d", sh2c->is_slave?'s':'m',
-      lastpc, lastblock, lastcnt, (signed int)sh2c->sr >> 12);
+      lastpc, lastblock, lastcnt, SH2_DRC_CYCLES(sh2c->sr));
 #endif
 
   sh2c->sr &= 0x3f3;
-  return ret_cycles+1;
+  // remaining cycles, 0 or negative when the last block overshot
+  return ret_cycles;
 }
 
 static void block_stats(void)

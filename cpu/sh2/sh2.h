@@ -91,6 +91,13 @@ typedef struct SH2_
 	uint32_t	peri_regs[0x200/4]; // peripheral regs
 } SH2;
 
+#ifdef DRC_SH2
+// SR bits 12+ hold (cycles remaining - 1), so the generated per-block cycle
+// test is a plain sign test. Encode and decode only through these.
+#define SH2_DRC_CYCLES(sr)     (((s32)(sr) >> 12) + 1)
+#define SH2_DRC_CYCLES_SEED(n) (((n) - 1) << 12)
+#endif
+
 #define CYCLE_MULT_SHIFT 10
 #define C_M68K_TO_SH2(xsh2, c) \
 	(int)(((uint64_t)(c) * (xsh2)->mult_m68k_to_sh2) >> CYCLE_MULT_SHIFT)

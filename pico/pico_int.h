@@ -255,10 +255,11 @@ extern SH2 sh2s[2];
 # define sh2_not_polling(sh2) (sh2)->no_polling
 # define sh2_set_polling(sh2) (sh2)->no_polling = 0
 #else
-// the count sits in the upper bits of SR, wherever SH2_SR_CUR() reads it
-# define sh2_cycles_left(sh2) ((signed int)SH2_SR_CUR(sh2) >> 12)
+// the cycle accessors decode SR's upper bits through SH2_DRC_CYCLES() from
+// cpu/sh2/sh2.h, which every file using them includes.
+# define sh2_cycles_left(sh2) SH2_DRC_CYCLES(SH2_SR_CUR(sh2))
 # define sh2_end_run(sh2, after_) do { \
-  int left_ = ((signed int)SH2_SR_CUR(sh2) >> 12) - (after_); \
+  int left_ = SH2_DRC_CYCLES(SH2_SR_CUR(sh2)) - (after_); \
   if (left_ > 0) { \
     (sh2)->cycles_timeslice -= left_; \
     SH2_SR_SET(sh2, SH2_SR_CUR(sh2) - (left_ << 12)); \
