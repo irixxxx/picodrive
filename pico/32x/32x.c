@@ -179,6 +179,10 @@ void p32x_reset_sh2s(void)
   if (p32x_bios_m == NULL) {
     sh2_set_gbr(0, 0x20004000);
 
+    // SDRAM bring-up, before the boot ROM looks at the cart; its last phase
+    // clears the whole part
+    memset(Pico32xMem->sdram, 0, sizeof(Pico32xMem->sdram));
+
     if (!Pico.m.ncart_in) { // copy IDL from cartridge
       unsigned int idl_src, idl_dst, idl_size; // initial data load
       unsigned int vbr;
