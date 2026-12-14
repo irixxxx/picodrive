@@ -2624,6 +2624,52 @@ static uptr split_address(uptr la, uptr mask, s32 *offs)
   return la;
 }
 
+// host base + offset of an access at a known guest address, or -1 if the
+// region isn't directly readable (handler-backed, or no host pointer).
+// NB may return either REG or TEMP
+static int emit_get_addr_base(SH2 *sh2, u32 a, s32 *offs)
+{
+  uptr omask = emith_rw_offs_max(); // offset mask
+  u32 mask = 0;
+  int poffs;
+  int hr;
+  uptr la;
+
+  poffs = dr_ctx_get_mem_ptr(sh2, a, &mask);
+  if (poffs == -1)
+    return -1;
+
+  if (mask < 0x20000) {
+    // data array, BIOS, DRAM, can't safely access directly since host addr may
+    // change (BIOS,da code may run on either core, DRAM may be switched)
+    hr = rcache_get_tmp();
+    a &= mask;
+    if (poffs == offsetof(SH2, p_da)) {
+      // access sh2->data_array directly
+      a = split_address(a + offsetof(SH2, data_array), omask, offs);
+      emith_add_r_r_ptr_imm(hr, CONTEXT_REG, a);
+    } else {
+      a = split_address(a, omask, offs);
+      emith_ctx_read_ptr(hr, poffs);
+      if (a)
+        emith_add_r_r_ptr_imm(hr, hr, a);
+    }
+    return hr;
+  }
+
+  // ROM, SDRAM. Host address should be mmapped to be equal to SH2 address.
+  la = (uptr)*(void **)((char *)sh2 + poffs);
+  la = split_address(la + (a & mask), omask, offs);
+  if (la == 0) {
+    // offset only. optimize for hosts having short indexed addressing
+    la = *offs & ~0x7f;  // keep the lower bits for endianess handling
+    *offs &= 0x7f;
+  }
+  hr = rcache_get_tmp();
+  emith_move_r_ptr_imm(hr, la);
+  return hr;
+}
+
 // NB may return either REG or TEMP
 static int emit_get_rbase_and_offs(SH2 *sh2, sh2_reg_e r, int rmode, s32 *offs)
 {
@@ -2641,54 +2687,30 @@ static int emit_get_rbase_and_offs(SH2 *sh2, sh2_reg_e r, int rmode, s32 *offs)
   if (poffs == -1)
     return -1;
 
-  if (mask < 0x20000) {
-    // data array, BIOS, DRAM, can't safely access directly since host addr may
-    // change (BIOS,da code may run on either core, DRAM may be switched)
-    hr = rcache_get_tmp();
-    a = (a + *offs) & mask;
-    if (poffs == offsetof(SH2, p_da)) {
-      // access sh2->data_array directly
-      a = split_address(a + offsetof(SH2, data_array), omask, offs);
-      emith_add_r_r_ptr_imm(hr, CONTEXT_REG, a);
-    } else {
-      a = split_address(a, omask, offs);
-      emith_ctx_read_ptr(hr, poffs);
-      if (a)
-        emith_add_r_r_ptr_imm(hr, hr, a);
-    }
-    return hr;
-  }
+  if (mask >= 0x20000) {
+    // ROM, SDRAM. Host address should be mmapped to be equal to SH2 address.
+    la = (uptr)*(void **)((char *)sh2 + poffs);
 
-  // ROM, SDRAM. Host address should be mmapped to be equal to SH2 address.
-  la = (uptr)*(void **)((char *)sh2 + poffs);
-
-  // if r is in rcache or needed soon anyway, and offs is relative to region,
-  // and address translation fits in add_ptr_imm (s32), then use rcached const 
-  if (la == (s32)la && !(((a & mask) + *offs) & ~mask) && rcache_is_cached(r)) {
+    // if r is in rcache or needed soon anyway, and offs is relative to region,
+    // and address translation fits in add_ptr_imm (s32), then use rcached const 
+    if (la == (s32)la && !(((a & mask) + *offs) & ~mask) && rcache_is_cached(r)) {
 #if CPU_IS_LE // need to fix odd address for correct byte addressing
-    if (a & 1) *offs += (*offs&1) ? 2 : -2;
+      if (a & 1) *offs += (*offs&1) ? 2 : -2;
 #endif
-    la -= (s32)((a & ~mask) - *offs); // diff between reg and memory
-    hr = hr2 = rcache_get_reg(r, rmode, NULL);
-    if ((s32)a < 0) emith_uext_ptr(hr2);
-    la = split_address(la, omask, offs);
-    if (la) {
-      hr = rcache_get_tmp();
-      emith_add_r_r_ptr_imm(hr, hr2, la);
-      rcache_free(hr2);
+      la -= (s32)((a & ~mask) - *offs); // diff between reg and memory
+      hr = hr2 = rcache_get_reg(r, rmode, NULL);
+      if ((s32)a < 0) emith_uext_ptr(hr2);
+      la = split_address(la, omask, offs);
+      if (la) {
+        hr = rcache_get_tmp();
+        emith_add_r_r_ptr_imm(hr, hr2, la);
+        rcache_free(hr2);
+      }
+      return hr;
     }
-  } else {
-    // known fixed host address
-    la = split_address(la + ((a + *offs) & mask), omask, offs);
-    if (la == 0) {
-      // offset only. optimize for hosts having short indexed addressing
-      la = *offs & ~0x7f;  // keep the lower bits for endianess handling
-      *offs &= 0x7f;
-    }
-    hr = rcache_get_tmp();
-    emith_move_r_ptr_imm(hr, la);
   }
-  return hr;
+  // known fixed host address
+  return emit_get_addr_base(sh2, a + *offs, offs);
 }
 
 // Bus waits of the reads resolved at translation time, batched into the block's
@@ -2704,6 +2726,35 @@ static void emit_burn_cycles_imm(int n)
 {
   if (n > 0)
     drc_pending_burn += n;
+}
+
+// rd = @(addr) with addr known at translation: bill the access type's wait and
+// read via the host pointer (no handler call or SR round trip); -1 if not direct.
+static int emit_memhandler_read_addr(SH2 *sh2, sh2_reg_e rd, u32 addr, int size)
+{
+  int hr, hr2, wait;
+  s32 offs = 0;
+
+  wait = p32x_sh2_get_read_wait(addr, size, sh2);
+  if (wait < 0)
+    return -1; // handler-backed: the read stub bills and fetches it
+  hr = emit_get_addr_base(sh2, addr, &offs);
+  if (hr == -1)
+    return -1;
+
+  emit_burn_cycles_imm(wait);
+  if (rd == SHR_TMP)
+    hr2 = rcache_get_tmp();
+  else
+    hr2 = rcache_get_reg(rd, RC_GR_WRITE, NULL);
+  switch (size & MF_SIZEMASK) {
+  case 0: emith_read8s_r_r_offs(hr2, hr, MEM_BE2(offs));  break; // 8
+  case 1: emith_read16s_r_r_offs(hr2, hr, offs);          break; // 16
+  default: emith_read_r_r_offs(hr2, hr, offs); emit_le_swap(hr2); break;
+  }
+  rcache_free(hr);
+  rcache_set_x16(hr2, (size & MF_SIZEMASK) < 2, 0);
+  return hr2;
 }
 
 // read const data from const ROM address
@@ -3907,6 +3958,17 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
 #endif
       {
         if (opd->imm != 0) {
+          // known address: bill its type wait and read through the host
+          // pointer, the same way a constant register address is read
+          tmp2 = emit_memhandler_read_addr(sh2, SHR_TMP, opd->imm, opd->size);
+          if (tmp2 >= 0) {
+            tmp3 = rcache_map_reg(GET_Rn(), tmp2);
+            if (tmp3 != tmp2) {
+              emith_move_r_r(tmp3, tmp2);
+              rcache_free_tmp(tmp2);
+            }
+            goto end_op;
+          }
           tmp = rcache_get_tmp_arg(0);
           emith_move_r_imm(tmp, opd->imm);
         } else {
@@ -3919,6 +3981,10 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
           else
             emith_add_r_r_imm(tmp, tmp2, 2 + (op & 0xff) * 2);
         }
+        // handler-backed literal: the stub bills the map wait itself, so only
+        // push the cycle count out where its context reload picks it up
+        sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
+        FLUSH_CYCLES(sr);
         tmp2 = emit_memhandler_read(opd->size);
         tmp3 = rcache_map_reg(GET_Rn(), tmp2);
         if (tmp3 != tmp2) {
