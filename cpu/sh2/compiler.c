@@ -396,7 +396,11 @@ static struct block_link *blink_free[TCACHE_BUFFERS];
 #define RAM_SIZE(tcid) 			((tcid) ? 0x1000 : 0x40000)
 #define INVAL_PAGE_SIZE 0x100
 
-static struct block_list *inactive_blocks[TCACHE_BUFFERS];
+// inactive blocks, in a small bucket table so that reuse lookups only have to
+// walk a fraction of the blocks deactivated since the last tcache flush
+#define INACTIVE_HASH_BITS 5
+#define INACTIVE_HASH_SIZE (1 << INACTIVE_HASH_BITS)
+static struct block_list *inactive_blocks[TCACHE_BUFFERS][INACTIVE_HASH_SIZE];
 
 // array of pointers to block_lists for RAM and 2 data arrays
 // each array has len: sizeof(mem) / INVAL_PAGE_SIZE 
@@ -1046,7 +1050,8 @@ static void dr_rm_block_entry(struct block_desc *bd, int tcache_id, u32 nolit, i
     }
 
     dr_mark_memory(-1, bd, tcache_id, nolit);
-    add_to_block_list(&inactive_blocks[tcache_id], bd);
+    add_to_block_list(&inactive_blocks[tcache_id][(bd->addr >> 1) &
+                       (INACTIVE_HASH_SIZE - 1)], bd);
   }
   bd->active = 0;
 
@@ -1075,7 +1080,8 @@ static void dr_rm_block_entry(struct block_desc *bd, int tcache_id, u32 nolit, i
 static struct block_desc *dr_find_inactive_block(int tcache_id, u16 crc,
   u32 addr, int size, u32 addr_lit, int size_lit)
 {
-  struct block_list **head = &inactive_blocks[tcache_id];
+  struct block_list **head = &inactive_blocks[tcache_id][(addr >> 1) &
+                               (INACTIVE_HASH_SIZE - 1)];
   struct block_list *current;
 
   for (current = *head; current != NULL; current = current->next) {
@@ -1317,7 +1323,8 @@ static void dr_flush_tcache(int tcid)
 
   for (i = 0; i < RAM_SIZE(tcid) / INVAL_PAGE_SIZE; i++)
     discard_block_list(&inval_lookup[tcid][i]);
-  discard_block_list(&inactive_blocks[tcid]);
+  for (i = 0; i < INACTIVE_HASH_SIZE; i++)
+    discard_block_list(&inactive_blocks[tcid][i]);
 }
 
 static void *dr_failure(void)
