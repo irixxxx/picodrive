@@ -12,6 +12,7 @@ DRC_DECLARE_SR;
 #include "../pico_int.h"
 #include "../sound/ym2612.h"
 #include <cpu/sh2/compiler.h>
+#include "32x.h"
 
 struct Pico32x Pico32x;
 SH2 sh2s[2];
@@ -178,6 +179,8 @@ void Pico32xShutdown(void)
 
 void p32x_reset_sh2s(void)
 {
+  unsigned int boot_burn = 0;
+
   elprintf(EL_32X, "sh2 reset");
 
   sh2_reset(&msh2);
@@ -203,6 +206,8 @@ void p32x_reset_sh2s(void)
 
     // SDRAM bring-up, before the boot ROM looks at the cart; its last phase
     // clears the whole part
+    boot_burn += P32X_SDRAM_TEST_BURN + P32X_SDRAM_VERIFY_BURN +
+      P32X_SDRAM_CLEAR_BURN;
     memset(Pico32xMem->sdram, 0, sizeof(Pico32xMem->sdram));
 
     if (!Pico.m.ncart_in) { // copy IDL from cartridge
@@ -212,12 +217,14 @@ void p32x_reset_sh2s(void)
       idl_src = CPU_BE2(*(u32 *)(Pico.rom + 0x3d4)) & ~0xf0000000;
       idl_dst = CPU_BE2(*(u32 *)(Pico.rom + 0x3d8)) & ~0xf0000000;
       idl_size= CPU_BE2(*(u32 *)(Pico.rom + 0x3dc));
-      // copy in guest memory space
-      idl_src += 0x2000000;
-      idl_dst += 0x6000000;
+      // the windows the boot ROM uses: cart through its cache-through alias,
+      // SDRAM through the cached one
+      idl_src += 0x22000000;
+      idl_dst += 0x06000000;
       while (idl_size >= 4) {
         p32x_soc_write32(idl_dst, p32x_soc_read32(idl_src, &msh2), &msh2);
         idl_src += 4, idl_dst += 4, idl_size -= 4;
+        boot_burn += P32X_IDL_LW_BURN;
       }
 
       // VBR
@@ -247,6 +254,10 @@ void p32x_reset_sh2s(void)
   }
 
   msh2.m68krcycles_done = ssh2.m68krcycles_done = SekCyclesDone();
+
+  // the boot work above is SH2 time spent before M_OK, but no SH2 run is active
+  // here, so the master's clock moves instead and M_OK comes that much later
+  msh2.m68krcycles_done += C_SH2_TO_M68K(&msh2, boot_burn);
 }
 
 void Pico32xInit(void)
