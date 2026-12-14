@@ -2873,7 +2873,8 @@ static int emit_memhandler_read_rr(SH2 *sh2, sh2_reg_e rd, sh2_reg_e rs, s32 off
   } else if (size & MF_POSTINCR) {
     hr = rcache_get_tmp_arg(0);
     hr2 = rcache_get_reg(rs, RC_GR_RMW, NULL);
-    emith_add_r_r_imm(hr, hr2, offs);
+    if (offs || hr != hr2)
+      emith_add_r_r_imm(hr, hr2, offs);
     emith_add_r_imm(hr2, 1 << (size & MF_SIZEMASK));
     if (gconst_get(rs, &val))
       gconst_set(rs, val + (1 << (size & MF_SIZEMASK)));
