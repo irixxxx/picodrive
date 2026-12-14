@@ -3305,7 +3305,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
   int tmp, tmp2;
   int cycles;
   int i, v;
-  u32 u, m1, m2, m3, m4;
+  u32 u, m1, m2, m2_mov, m3, m4;
   int op;
   u16 crc;
 
@@ -3351,7 +3351,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
   }
 
   // collect branch_targets that don't land on delay slots
-  m1 = m2 = m3 = m4 = v = op = 0;
+  m1 = m2 = m2_mov = m3 = m4 = v = op = 0;
   for (pc = base_pc, i = 0; pc < end_pc; i++, pc += 2) {
     if (op_flags[i] & OF_DELAY_OP)
       op_flags[i] &= ~OF_BTARGET;
@@ -3383,7 +3383,8 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
     // (scan_block marks loops only if they meet conditions a through c)
     // d. idle loops do not modify anything but PC,SR and contain no branches
     // e. delay/poll loops do not modify anything but the concerned reg,PC,SR
-    // f. loading constants into registers inside the loop is allowed
+    // f. loading constants into registers inside the loop, and moving
+    //    registers in a poll loop, is allowed
     // g. a delay/poll loop must have a conditional branch somewhere
     // h. an idle loop must not have a conditional branch
     if (op_flags[i] & OF_BTARGET) {
@@ -3392,7 +3393,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
       drcf.pending_branch_direct = drcf.pending_branch_indirect = 0;
       op = OF_IDLE_LOOP; // loop type
       v = i;
-      m1 = m2 = m3 = m4 = 0;
+      m1 = m2 = m2_mov = m3 = m4 = 0;
       if (!drcf.loop_type)   // reset basic loop it it isn't recognized as loop
         op_flags[i] &= ~OF_BASIC_LOOP;
     }
@@ -3405,11 +3406,15 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
         op = OF_POLL_LOOP;
         m1 |= ops[i].dest;   // loop poll/delay regs
       } else if (op_flags[i] & OF_DELAY_INSN) {
-        op = OF_DELAY_LOOP;
+        if (op != OF_POLL_LOOP)  // poll wins, delay loops get collapsed
+          op = OF_DELAY_LOOP;
         m1 |= ops[i].dest;
-      } else if (ops[i].op != OP_LOAD_POOL && ops[i].op != OP_LOAD_CONST
-              && (ops[i].op != OP_MOVE || op != OF_POLL_LOOP)) {
-        // not (MOV @(PC) or MOV # or (MOV reg and poll)),   condition f
+      } else if (ops[i].op == OP_MOVE) {
+        // MOV reg: allowed in poll loops, decided when the loop closes.
+        // (LDS/STS/STC of MACH/MACL/PR are OP_MOVE too, so take GPRs only)
+        m2_mov |= ops[i].dest & (BITMASK1(SHR_PC) - 1);
+      } else if (ops[i].op != OP_LOAD_POOL && ops[i].op != OP_LOAD_CONST) {
+        // not (MOV @(PC) or MOV #),   condition f
         m2 |= ops[i].dest;   // regs modified by other insns
       }
       // branch detector
@@ -3423,6 +3428,8 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
         drcf.pending_branch_indirect = 1;       // conditions g,h - cond.branch
       // poll/idle loops terminate with their backwards branch to the loop start
       if (drcf.pending_branch_direct && !(op_flags[i+1] & OF_DELAY_OP)) {
+        if (op != OF_POLL_LOOP)
+          m2 |= m2_mov;   // only a poll loop may move registers, condition f
         m2 &= ~(m1 | BITMASK3(SHR_PC, SHR_SR, SHR_T)); // conditions d,e + g,h
         if (m2 || ((op == OF_IDLE_LOOP) == (drcf.pending_branch_indirect)))
           op = 0;                               // conditions not met
