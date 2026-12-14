@@ -577,6 +577,12 @@ void sync_sh2s_normal(unsigned int m68k_target)
       target = event_time_next;
     while (CYCLES_GT(target, now))
     {
+      // nothing to run, skip ahead
+      if ((msh2.state & SH2_IDLE_STATES) && (ssh2.state & SH2_IDLE_STATES)) {
+        now = target;
+        break;
+      }
+
       next = target;
       if (CYCLES_GT(target, now + STEP_N))
         next = now + STEP_N;
