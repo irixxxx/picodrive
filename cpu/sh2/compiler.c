@@ -5508,6 +5508,11 @@ static void sh2_generate_utils(void)
 #else
   emith_jump_cond(DCOND_NE, sh2_drc_dispatcher);
 #endif
+  // respect the cycles left on the return path too, mid-block jumps skip the
+  // dispatcher entry checks
+  sr = rcache_get_reg(SHR_SR, RC_GR_READ, NULL);
+  emith_cmp_r_imm(sr, 0);
+  emith_jump_cond(DCOND_LT, sh2_drc_exit);
   emith_read_r_r_offs_ptr(arg0, arg1, offsetof(SH2, rts_cache) + sizeof(void *));
   emith_sub_r_imm(arg2, (u32)(2*sizeof(void *)));
   emith_and_r_imm(arg2, (ARRAY_SIZE(sh2s->rts_cache)-1) * 2*sizeof(void *));
