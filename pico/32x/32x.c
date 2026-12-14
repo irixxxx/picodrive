@@ -191,6 +191,11 @@ void p32x_reset_sh2s(void)
   if (p32x_bios_m == NULL) {
     sh2_set_gbr(0, 0x20004000);
 
+    // the BIOS enables the cache and leaves CCR at 0x11 (CE + purge),
+    // so a guest reading it back gets that value
+    PREG8(msh2.peri_regs, 0x92) = 0x11;
+    Pico32xSetCCR(0, PREG8(msh2.peri_regs, 0x92));
+
     // SDRAM bring-up, before the boot ROM looks at the cart; its last phase
     // clears the whole part
     memset(Pico32xMem->sdram, 0, sizeof(Pico32xMem->sdram));
@@ -206,7 +211,7 @@ void p32x_reset_sh2s(void)
       idl_src += 0x2000000;
       idl_dst += 0x6000000;
       while (idl_size >= 4) {
-        p32x_sh2_write32(idl_dst, p32x_sh2_read32(idl_src, &msh2), &msh2);
+        p32x_soc_write32(idl_dst, p32x_soc_read32(idl_src, &msh2), &msh2);
         idl_src += 4, idl_dst += 4, idl_size -= 4;
       }
 
@@ -223,6 +228,11 @@ void p32x_reset_sh2s(void)
   // SSH2
   if (p32x_bios_s == NULL) {
     unsigned int vbr;
+
+    // the BIOS enables the cache and leaves CCR at 0x11 (CE + purge),
+    // so a guest reading it back gets that value
+    PREG8(ssh2.peri_regs, 0x92) = 0x11;
+    Pico32xSetCCR(1, PREG8(ssh2.peri_regs, 0x92));
 
     // GBR/VBR
     vbr = CPU_BE2(*(u32 *)(Pico.rom + 0x3ec));
@@ -741,6 +751,11 @@ void Pico32xStateLoaded(int is_early)
   if (CYCLES_GE(sh2s[0].m68krcycles_done - Pico.t.m68c_aim, 500) ||
       CYCLES_GE(sh2s[1].m68krcycles_done - Pico.t.m68c_aim, 500))
     sh2s[0].m68krcycles_done = sh2s[1].m68krcycles_done = Pico.t.m68c_aim;
+
+  // CCR is part of the saved peripheral state, so rebuild the maps from it
+  Pico32xSetCCR(0, PREG8(msh2.peri_regs, 0x92));
+  Pico32xSetCCR(1, PREG8(ssh2.peri_regs, 0x92));
+
   p32x_update_irls(NULL, Pico.t.m68c_aim);
   sh2_peripheral_state_loaded();
   p32x_pwm_state_loaded();

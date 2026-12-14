@@ -3,6 +3,7 @@
 
 #include <pico/pico_types.h>
 #include <pico/pico_port.h>
+#include <stddef.h>
 
 // registers - matches structure order
 typedef enum {
@@ -13,6 +14,31 @@ typedef enum {
   SHR_T = 29, SHR_MEM = 30, SHR_TMP = 31, // drc specific pseudo regs
 } sh2_reg_e;
 #define	SHR_R(n)	(SHR_R0+(n))
+
+// sh2 bus map entry: (membase >> 1), or ((handler >> 1) | MAP_FLAG) for a
+// handler. wait is the bus wait shifted up by 12, so a stub bills it with one
+// subtract; addr is last, so mask and wait sit at the same offsets on 32- and
+// 64-bit hosts. The entry is 16 bytes, the DRC indexes a map with a shift.
+typedef struct {
+  u32 mask;
+  u32 wait;
+  uptr addr;
+#if UINTPTR_MAX == 0xffffffffU
+  u32 pad;                      // 32-bit hosts: aligned() does not grow sizeof
+#endif
+} sh2_memmap ALIGNED(16);
+
+#define SH2MAP_ENTRY_SHIFT 4                    // 16-byte entries, all hosts
+#define SH2MAP_MASK_OFFS   0                    // offsets equal on all backends
+#define SH2MAP_WAIT_OFFS   4
+#define SH2MAP_ADDR_OFFS   8                    // the tail pad starts after it
+
+// the stubs index and reach the fields with fixed shifts, so pin the layout
+typedef char sh2_memmap_size_check[sizeof(sh2_memmap) == 16 ? 1 : -1];
+typedef char sh2_memmap_offs_check[
+  offsetof(sh2_memmap, mask) == SH2MAP_MASK_OFFS &&
+  offsetof(sh2_memmap, wait) == SH2MAP_WAIT_OFFS &&
+  offsetof(sh2_memmap, addr) == SH2MAP_ADDR_OFFS ? 1 : -1];
 
 typedef struct SH2_
 {
@@ -143,9 +169,21 @@ static __inline int sh2_execute(SH2 *sh2, int cycles)
 u32 REGPARM(2) p32x_sh2_read8(u32 a, SH2 *sh2);
 u32 REGPARM(2) p32x_sh2_read16(u32 a, SH2 *sh2);
 u32 REGPARM(2) p32x_sh2_read32(u32 a, SH2 *sh2);
+u32 REGPARM(2) p32x_sh2_fetch16(u32 a, SH2 *sh2);
 void REGPARM(3) p32x_sh2_write8 (u32 a, u32 d, SH2 *sh2);
 void REGPARM(3) p32x_sh2_write16(u32 a, u32 d, SH2 *sh2);
 void REGPARM(3) p32x_sh2_write32(u32 a, u32 d, SH2 *sh2);
+// poll handlers the drc calls from generated code
+u32 REGPARM(3) p32x_sh2_poll_memory8(u32 a, u32 d, SH2 *sh2);
+u32 REGPARM(3) p32x_sh2_poll_memory16(u32 a, u32 d, SH2 *sh2);
+u32 REGPARM(3) p32x_sh2_poll_memory32(u32 a, u32 d, SH2 *sh2);
+// SoC side: bus access from outside the sh2 instruction stream
+u32 REGPARM(2) p32x_soc_read8(u32 a, SH2 *sh2);
+u32 REGPARM(2) p32x_soc_read16(u32 a, SH2 *sh2);
+u32 REGPARM(2) p32x_soc_read32(u32 a, SH2 *sh2);
+void REGPARM(3) p32x_soc_write8 (u32 a, u32 d, SH2 *sh2);
+void REGPARM(3) p32x_soc_write16(u32 a, u32 d, SH2 *sh2);
+void REGPARM(3) p32x_soc_write32(u32 a, u32 d, SH2 *sh2);
 
 // debug
 #ifdef DRC_CMP

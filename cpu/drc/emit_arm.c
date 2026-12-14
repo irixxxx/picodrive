@@ -1238,22 +1238,31 @@ static int insn_cond = A_COND_AL;
 #define emith_sh2_drc_exit() \
 	EOP_LDMFD_SP(M10(4,5,6,7,8,9,10,11,12,PC))
 
-// assumes a is in arg0, tab, func and mask are temp
+// assumes a is in arg0, tab, func and mask are temp. Ends by testing the
+// handler flag: drops the flag bit from func and sets DCOND_CS if the map entry
+// was handler-backed. tab is left pointing at the entry, the caller loads the
+// wait word from it.
 #define emith_sh2_rcall(a, tab, func, mask) do { \
 	emith_lsr(mask, a, SH2_READ_SHIFT); \
-	EOP_ADD_REG_LSL(tab, tab, mask, 3); \
-	if (func < mask) EOP_LDMIA(tab, M2(func,mask)); /* ldm if possible */ \
-	else {	emith_read_r_r_offs(func, tab, 0); \
-		emith_read_r_r_offs(mask, tab, 4); } \
-	emith_addf_r_r_r(func,func,func); \
+	EOP_ADD_REG_LSL(tab, tab, mask, SH2MAP_ENTRY_SHIFT); \
+	/* mask is the first word, addr the last: no LDM covers both. Load func\
+	 * first: the add below uses it, and arm stalls a cycle on a loaded\
+	 * register read by the very next instruction. */ \
+	emith_read_r_r_offs(func, tab, SH2MAP_ADDR_OFFS); \
+	emith_read_r_r_offs(mask, tab, SH2MAP_MASK_OFFS); \
+	emith_addf_r_r(func,func); \
 } while (0)
 
-// assumes a, val are in arg0 and arg1, tab and func are temp
+// NB: assumes a is in arg0, val in arg1 is unused, tab is the map base, func is
+// temp. Leaves the handler in func and the bus wait of the access, already
+// shifted up by 12, in tab, for the caller to bill.
+// Two loads: tab is the load base and also a destination, so no LDM shortcut.
 #define emith_sh2_wcall(a, val, tab, func) do { \
 	emith_lsr(func, a, SH2_WRITE_SHIFT); \
-	EOP_LDR_REG_LSL(A_COND_AL,func,tab,func,2); \
-	emith_move_r_r(2, CONTEXT_REG); /* arg2 */ \
-	emith_abijump_reg(func); \
+	EOP_ADD_REG_LSL(tab, tab, func, SH2MAP_ENTRY_SHIFT); \
+	emith_read_r_r_offs(func, tab, SH2MAP_ADDR_OFFS); /* handler */ \
+	emith_read_r_r_offs(tab, tab, SH2MAP_WAIT_OFFS); /* wait, already << 12 */ \
+	emith_add_r_r(func, func); /* handler = addr << 1, drops MAP_FLAG */ \
 } while (0)
 
 #define emith_sh2_dtbf_loop() do { \

@@ -160,9 +160,3 @@ static __inline void *m68k_dma_source(u32 a)
 }
 
 #endif
-
-// 32x
-typedef struct {
-  uptr addr; // stores (membase >> 1) or ((handler >> 1) | (1<<31))
-  u32 mask;
-} sh2_memmap;

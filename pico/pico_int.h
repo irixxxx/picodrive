@@ -252,8 +252,11 @@ extern SH2 sh2s[2];
 } while (0)
 # define sh2_cycles_left(sh2) (sh2)->icount
 # define sh2_pc(sh2) (sh2)->ppc
-# define sh2_not_polling(sh2) (sh2)->no_polling
-# define sh2_set_polling(sh2) (sh2)->no_polling = 0
+// the polling flag is SR bit 10 in both builds; only the interpreter parks it
+// in no_polling while no bus handler runs, see IP_COMBINE_SR/IP_SPLIT_SR in
+// pico/32x/memory.c and p32x_soc_enter/leave in pico/32x/soc.h
+# define sh2_not_polling(sh2) ((sh2)->sr & SH2_NO_POLLING)
+# define sh2_set_polling(sh2) ((sh2)->sr &= ~SH2_NO_POLLING)
 #else
 // the cycle accessors decode SR's upper bits through SH2_DRC_CYCLES() from
 // cpu/sh2/sh2.h, which every file using them includes.
@@ -1132,6 +1135,7 @@ void PicoWrite8_32x(u32 a, u32 d);
 void PicoWrite16_32x(u32 a, u32 d);
 void PicoMemSetup32x(void);
 void Pico32xSwapDRAM(int b);
+void Pico32xSetCCR(int slave, int ccr);
 void Pico32xMemStateLoaded(void);
 void p32x_update_banks(void);
 void p32x_update_rom_bank(u32 target);
@@ -1141,10 +1145,11 @@ u32 REGPARM(3) p32x_sh2_poll_memory8(u32 a, u32 d, SH2 *sh2);
 u32 REGPARM(3) p32x_sh2_poll_memory16(u32 a, u32 d, SH2 *sh2);
 u32 REGPARM(3) p32x_sh2_poll_memory32(u32 a, u32 d, SH2 *sh2);
 void *p32x_sh2_get_mem_ptr(u32 a, u32 *mask, SH2 *sh2);
+int p32x_sh2_get_read_wait(u32 a, int size, SH2 *sh2);
+int p32x_sh2_read_direct(u32 a, int size, SH2 *sh2, u32 *d);
 int p32x_sh2_mem_is_rom(u32 a, SH2 *sh2);
 void p32x_sh2_poll_detect(u32 a, SH2 *sh2, u32 flags, int maxcnt);
 void p32x_sh2_poll_event(u32 a, SH2 *sh2, u32 flags, u32 m68k_cycles);
-int p32x_sh2_memcpy(u32 dst, u32 src, int count, int size, SH2 *sh2);
 
 // 32x/draw.c
 void PicoDrawSetOutFormat32x(pdso_t which, int use_32x_line_mode);

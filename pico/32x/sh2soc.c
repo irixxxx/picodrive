@@ -23,11 +23,15 @@
  * fe0-ffb BSC   bus state controller
  */
 
+#include <cpu/sh2/drc_sr.h>
+DRC_DECLARE_SR;
+
 #include "../pico_int.h"
+#include "bus.h"
 #include "../memory.h"
 
 #include <cpu/sh2/compiler.h>
-DRC_DECLARE_SR;
+#include "soc.h"
 
 // DMAC handling
 struct dma_chan {
@@ -92,26 +96,26 @@ static void dmac_transfer_one(SH2 *sh2, struct dma_chan *chan)
   size = (chan->chcr >> 10) & 3;
   switch (size) {
   case 0:
-    d = p32x_sh2_read8(chan->sar, sh2);
-    p32x_sh2_write8(chan->dar, d, sh2);
+    d = p32x_soc_read8_raw(chan->sar, sh2);
+    p32x_soc_write8_raw(chan->dar, d, sh2);
     break;
   case 1:
-    d = p32x_sh2_read16(chan->sar, sh2);
-    p32x_sh2_write16(chan->dar, d, sh2);
+    d = p32x_soc_read16_raw(chan->sar, sh2);
+    p32x_soc_write16_raw(chan->dar, d, sh2);
     break;
   case 2:
-    d = p32x_sh2_read32(chan->sar, sh2);
-    p32x_sh2_write32(chan->dar, d, sh2);
+    d = p32x_soc_read32_raw(chan->sar, sh2);
+    p32x_soc_write32_raw(chan->dar, d, sh2);
     break;
   case 3:
-    d = p32x_sh2_read32(chan->sar + 0x00, sh2);
-    p32x_sh2_write32(chan->dar + 0x00, d, sh2);
-    d = p32x_sh2_read32(chan->sar + 0x04, sh2);
-    p32x_sh2_write32(chan->dar + 0x04, d, sh2);
-    d = p32x_sh2_read32(chan->sar + 0x08, sh2);
-    p32x_sh2_write32(chan->dar + 0x08, d, sh2);
-    d = p32x_sh2_read32(chan->sar + 0x0c, sh2);
-    p32x_sh2_write32(chan->dar + 0x0c, d, sh2);
+    d = p32x_soc_read32_raw(chan->sar + 0x00, sh2);
+    p32x_soc_write32_raw(chan->dar + 0x00, d, sh2);
+    d = p32x_soc_read32_raw(chan->sar + 0x04, sh2);
+    p32x_soc_write32_raw(chan->dar + 0x04, d, sh2);
+    d = p32x_soc_read32_raw(chan->sar + 0x08, sh2);
+    p32x_soc_write32_raw(chan->dar + 0x08, d, sh2);
+    d = p32x_soc_read32_raw(chan->sar + 0x0c, sh2);
+    p32x_soc_write32_raw(chan->dar + 0x0c, d, sh2);
     chan->sar += 16; // always?
     if (chan->chcr & (1 << 15))
       chan->dar -= 16;
@@ -145,7 +149,7 @@ static void dmac_memcpy(struct dma_chan *chan, SH2 *sh2)
   if (size == 3) size = 2;  // 4-word xfer mode still counts in words
   // XXX check TCR being a multiple of 4 in 4-word xfer mode?
   // XXX check alignment of sar/dar, generating a bus error if unaligned?
-  count = p32x_sh2_memcpy(chan->dar, chan->sar, chan->tcr, 1 << size, sh2);
+  count = p32x_soc_memcpy(chan->dar, chan->sar, chan->tcr, 1 << size, sh2);
 
   chan->sar += count << size;
   chan->dar += count << size;
@@ -161,14 +165,20 @@ static void dmac_trigger(SH2 *sh2, struct dma_chan *chan)
 
   if (chan->chcr & DMA_AR) {
     // auto-request transfer
+    u32 sr;
+
     sh2->state |= SH2_STATE_SLEEP;
     if ((((chan->chcr >> 12) ^ (chan->chcr >> 14)) & 3) == 0 &&
         (((chan->chcr >> 14) ^ (chan->chcr >> 15)) & 1) == 1) {
       // SM == DM and either DM0 or DM1 are set. check for mem to mem copy
       dmac_memcpy(chan, sh2);
     }
-    while ((int)chan->tcr > 0)
-      dmac_transfer_one(sh2, chan);
+    if ((int)chan->tcr > 0) {
+      sr = p32x_soc_enter(sh2);
+      while ((int)chan->tcr > 0)
+        dmac_transfer_one(sh2, chan);
+      p32x_soc_leave(sh2, sr);
+    }
     dmac_transfer_complete(sh2, chan);
     return;
   }
@@ -306,15 +316,47 @@ void sh2_peripheral_state_loaded(void)
 // SH2 internal peripheral memhandlers
 // we keep them in little endian format
 
+// On-chip peripheral clocks, Technical Bulletin #32: SCI/FRT/WDT 11, INTC/MDC
+// 4, BSC/DMAC/DIVU/UBC 3. Indexed by address bits 11..4 of fffffe00-ffffffff.
+static const u8 sh2_peripheral_burn[0x20] = {
+  // e00-e1f SCI, FRT
+  P32X_BUS_BURN(P32X_PERI_SCI_CLOCKS), P32X_BUS_BURN(P32X_PERI_SCI_CLOCKS),
+  // e20-e6f VCRx, unused
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS), P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS), P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  // e70-e7f DRCR
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  // e80-e8f WDT
+  P32X_BUS_BURN(P32X_PERI_SCI_CLOCKS),
+  // e90-e9f SBYCR, CCR
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  // ea0-eef ICR, IPRA, VCRWDT
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS), P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS), P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_INTC_CLOCKS),
+  // ef0-fff DIVU, UBC, DMAC, BSC
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS), P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+  P32X_BUS_BURN(P32X_PERI_DMAC_CLOCKS),
+};
+
 u32 REGPARM(2) sh2_peripheral_read8(u32 a, SH2 *sh2)
 {
   u8 *r = (void *)sh2->peri_regs;
   u32 d;
 
-  DRC_SAVE_SR(sh2);
   a &= 0x1ff;
-  if (a == 0x81)
+  sh2_burn_cycles(sh2, sh2_peripheral_burn[a >> 4]);
+  if (a == 0x81) {
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
+  }
   d = PREG8(r, a);
 
   elprintf_sh2(sh2, EL_32XP, "peri r8  [%08x]       %02x @%06x",
@@ -323,7 +365,6 @@ u32 REGPARM(2) sh2_peripheral_read8(u32 a, SH2 *sh2)
     // abused as comm area
     p32x_sh2_poll_detect(a, sh2, SH2_STATE_CPOLL, 3);
   }
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -332,10 +373,11 @@ u32 REGPARM(2) sh2_peripheral_read16(u32 a, SH2 *sh2)
   u16 *r = (void *)sh2->peri_regs;
   u32 d;
 
-  DRC_SAVE_SR(sh2);
   a &= 0x1fe;
-  if (a == 0x80)
+  sh2_burn_cycles(sh2, sh2_peripheral_burn[a >> 4]);
+  if (a == 0x80) {
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
+  }
   d = r[MEM_BE2(a / 2)];
 
   elprintf_sh2(sh2, EL_32XP, "peri r16 [%08x]     %04x @%06x",
@@ -344,7 +386,6 @@ u32 REGPARM(2) sh2_peripheral_read16(u32 a, SH2 *sh2)
     // abused as comm area
     p32x_sh2_poll_detect(a, sh2, SH2_STATE_CPOLL, 3);
   }
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -352,10 +393,11 @@ u32 REGPARM(2) sh2_peripheral_read32(u32 a, SH2 *sh2)
 {
   u32 d;
 
-  DRC_SAVE_SR(sh2);
   a &= 0x1fc;
-  if (a == 0x80)
+  sh2_burn_cycles(sh2, sh2_peripheral_burn[a >> 4]);
+  if (a == 0x80) {
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
+  }
   d = sh2->peri_regs[a / 4];
 
   elprintf_sh2(sh2, EL_32XP, "peri r32 [%08x] %08x @%06x",
@@ -367,7 +409,6 @@ u32 REGPARM(2) sh2_peripheral_read32(u32 a, SH2 *sh2)
     // abused as comm area
     p32x_sh2_poll_detect(a, sh2, SH2_STATE_CPOLL, 3);
   }
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -417,11 +458,11 @@ void REGPARM(3) sh2_peripheral_write8(u32 a, u32 d, SH2 *sh2)
   u8 *r = (void *)sh2->peri_regs;
   u8 old;
 
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32XP, "peri w8  [%08x]       %02x @%06x",
     a, d, sh2_pc(sh2));
 
   a &= 0x1ff;
+  sh2_burn_cycles(sh2, sh2_peripheral_burn[a >> 4]);
   old = PREG8(r, a);
   PREG8(r, a) = d;
 
@@ -449,6 +490,9 @@ void REGPARM(3) sh2_peripheral_write8(u32 a, u32 d, SH2 *sh2)
     d |= 0xe0;
     PREG8(r, a) = d;
     break;
+  case 0x092: // CCR
+    Pico32xSetCCR(sh2->is_slave, d);
+    break;
   case 0x0e3:
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
     p32x_timer_recalc(sh2);
@@ -457,18 +501,17 @@ void REGPARM(3) sh2_peripheral_write8(u32 a, u32 d, SH2 *sh2)
     if ((a & 0x1c0) == 0x140)
       p32x_sh2_poll_event(a, sh2, SH2_STATE_CPOLL, SekCyclesDone());
   }
-  DRC_RESTORE_SR(sh2);
 }
 
 void REGPARM(3) sh2_peripheral_write16(u32 a, u32 d, SH2 *sh2)
 {
   u16 *r = (void *)sh2->peri_regs;
 
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32XP, "peri w16 [%08x]     %04x @%06x",
     a, d, sh2_pc(sh2));
 
   a &= 0x1fe;
+  sh2_burn_cycles(sh2, sh2_peripheral_burn[a >> 4]);
 
   // evil WDT
   if (a == 0x80) {
@@ -491,7 +534,6 @@ void REGPARM(3) sh2_peripheral_write16(u32 a, u32 d, SH2 *sh2)
     if ((a & 0x1c0) == 0x140)
       p32x_sh2_poll_event(a, sh2, SH2_STATE_CPOLL, SekCyclesDone());
   }
-  DRC_RESTORE_SR(sh2);
 }
 
 void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
@@ -500,11 +542,11 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
   u32 old;
   struct dmac *dmac;
 
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32XP, "peri w32 [%08x] %08x @%06x",
     a, d, sh2_pc(sh2));
 
   a &= 0x1fc;
+  sh2_burn_cycles(sh2, sh2_peripheral_burn[a >> 4]);
   old = r[a / 4];
   r[a / 4] = d;
 
@@ -551,6 +593,7 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
       if (!(dmac->dmaor & DMA_DME))
         return;
 
+      // a dreq0 transfer may end this sh2's run
       if ((dmac->chan[0].chcr & (DMA_TE|DMA_DE)) == DMA_DE)
         dmac_trigger(sh2, &dmac->chan[0]);
       if ((dmac->chan[1].chcr & (DMA_TE|DMA_DE)) == DMA_DE)
@@ -560,13 +603,12 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
       if ((a & 0x1c0) == 0x140)
         p32x_sh2_poll_event(a, sh2, SH2_STATE_CPOLL, SekCyclesDone());
   }
-
-  DRC_RESTORE_SR(sh2);
 }
 
 /* 32X specific */
 static void dreq0_do(SH2 *sh2, struct dma_chan *chan)
 {
+  u32 sr;
   unsigned short dreqlen = Pico32x.regs[0x10 / 2];
   int i;
 
@@ -583,13 +625,15 @@ static void dreq0_do(SH2 *sh2, struct dma_chan *chan)
   // HACK: assume bus is busy and SH2 is halted
   sh2->state |= SH2_STATE_SLEEP;
 
+  sr = p32x_soc_enter(sh2);
   for (i = 0; i < Pico32x.dmac0_fifo_ptr && chan->tcr > 0; i++) {
     elprintf_sh2(sh2, EL_32XP, "dreq0 [%08x] %04x, dreq_len %d",
       chan->dar, Pico32x.dmac_fifo[i], dreqlen);
-    p32x_sh2_write16(chan->dar, Pico32x.dmac_fifo[i], sh2);
+    p32x_soc_write16_raw(chan->dar, Pico32x.dmac_fifo[i], sh2);
     chan->dar += 2;
     chan->tcr--;
   }
+  p32x_soc_leave(sh2, sr);
 
   if (Pico32x.dmac0_fifo_ptr != i)
     memmove(Pico32x.dmac_fifo, &Pico32x.dmac_fifo[i],
@@ -605,6 +649,8 @@ static void dreq0_do(SH2 *sh2, struct dma_chan *chan)
 
 static void dreq1_do(SH2 *sh2, struct dma_chan *chan)
 {
+  u32 sr;
+
   // debug/sanity checks
   if ((chan->chcr & 0xc308) != 0x0000)
     elprintf(EL_32XP|EL_ANOMALY, "dreq1: bad control: %04x", chan->chcr);
@@ -612,7 +658,9 @@ static void dreq1_do(SH2 *sh2, struct dma_chan *chan)
     elprintf(EL_32XP|EL_ANOMALY, "dreq1: bad dar?: %08x\n", chan->dar);
 
   sh2->state |= SH2_STATE_SLEEP;
+  sr = p32x_soc_enter(sh2);
   dmac_transfer_one(sh2, chan);
+  p32x_soc_leave(sh2, sr);
   sh2->state &= ~SH2_STATE_SLEEP;
   if (chan->tcr == 0)
     dmac_transfer_complete(sh2, chan);

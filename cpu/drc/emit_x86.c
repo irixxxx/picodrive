@@ -1139,30 +1139,42 @@ enum { xAX = 0, xCX, xDX, xBX, xSP, xBP, xSI, xDI,	// x86-64,i386 common
 		if (_m & (1 << _c)) emith_pop(_c); \
 } while (0)
 
+// NB: assumes a is in arg0, tab is the map base, func and mask are temp. Ends
+// by testing the handler flag: the doubling drops MAP_FLAG from func and sets
+// DCOND_CS if the map entry was handler-backed (add sets the carry from the top
+// bit).
 #define emith_sh2_rcall(a, tab, func, mask) do { \
-	int scale_ = PTR_SCALE <= 2 ? PTR_SCALE : 2; \
+	int scale_ = 2; /* the SIB scale field stops at 8 bytes */ \
 	emith_lsr(mask, a, SH2_READ_SHIFT); \
-	if (PTR_SCALE > scale_) emith_lsl(mask, mask, PTR_SCALE-scale_); \
+	emith_lsl(mask, mask, SH2MAP_ENTRY_SHIFT - (scale_ + 1)); \
 	EMIT_XREX_IF(1, tab, tab, mask); \
 	EMIT_OP_MODRM64(0x8d, 0, tab, 4); \
 	EMIT_SIB64(scale_+1, mask, tab); /* lea tab, [tab + mask*(2*scale)] */ \
 	EMIT_REX_IF(1, func,  tab); \
-	emith_deref_modrm(0x8b, 0, func, tab); /* mov func, [tab] */ \
+	emith_deref_modrm(0x8b, 1, func, tab); \
+	EMIT(SH2MAP_ADDR_OFFS, u8); /* mov func, [tab + addr] */ \
 	EMIT_REX_IF(0, mask, tab); \
-	emith_deref_modrm(0x8b, 1, mask, tab); \
-	EMIT(1 << PTR_SCALE, u8); /* mov mask, [tab + {4,8}] */ \
+	emith_deref_modrm(0x8b, 0, mask, tab); /* mov mask, [tab], offset 0 */ \
 	emith_add_r_r_ptr(func, func); \
 } while (0)
 
+// NB: assumes a is in arg0, val in arg1 is unused, tab is the map base, func is
+// temp. Leaves the handler in func and the bus wait of the access, already
+// shifted up by 12, in tab, for the caller to bill.
 #define emith_sh2_wcall(a, val, tab, func) do { \
-	int arg2_; \
-	host_arg2reg(arg2_, 2); \
-	emith_lsr(func, a, SH2_WRITE_SHIFT); /* tmp = a >> WRT_SHIFT */ \
-	EMIT_XREX_IF(1, func, tab, func); \
-	EMIT_OP_MODRM64(0x8b, 0, func, 4); \
-	EMIT_SIB64(PTR_SCALE, func, tab); /* mov tmp, [tab + tmp * {4,8}] */ \
-	emith_move_r_r_ptr(arg2_, CONTEXT_REG); \
-	emith_abijump_reg(func); \
+	int scale_ = 2; /* the SIB scale field stops at 8 bytes */ \
+	emith_lsr(func, a, SH2_WRITE_SHIFT); \
+	emith_lsl(func, func, SH2MAP_ENTRY_SHIFT - (scale_ + 1)); \
+	EMIT_XREX_IF(1, tab, tab, func); \
+	EMIT_OP_MODRM64(0x8d, 0, tab, 4); \
+	EMIT_SIB64(scale_+1, func, tab); /* lea tab, [tab + func*(2*scale)] */ \
+	EMIT_REX_IF(1, func, tab); \
+	emith_deref_modrm(0x8b, 1, func, tab); \
+	EMIT(SH2MAP_ADDR_OFFS, u8); /* mov func, [tab + addr] */ \
+	EMIT_REX_IF(0, tab, tab); \
+	emith_deref_modrm(0x8b, 1, tab, tab); \
+	EMIT(SH2MAP_WAIT_OFFS, u8); /* mov tab, [tab + 4], the wait word */ \
+	emith_add_r_r_ptr(func, func); /* handler = addr << 1, drops MAP_FLAG */ \
 } while (0)
 
 #define emith_sh2_dtbf_loop() do { \

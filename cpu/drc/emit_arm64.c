@@ -1164,22 +1164,27 @@ static void emith_ldst_offs(int sz, int rd, int rn, int o9, int ld, int mode)
 	emith_ret(); \
 } while (0)
 
-// NB: assumes a is in arg0, tab, func and mask are temp
+// NB: assumes a is in arg0, tab, func and mask are temp. Ends by testing the
+// handler flag: drops the flag bit from func and sets DCOND_CS if the map entry
+// was handler-backed. tab is left pointing at the entry, the caller loads the
+// wait word from it.
 #define emith_sh2_rcall(a, tab, func, mask) do { \
 	emith_lsr(mask, a, SH2_READ_SHIFT); \
-	EMIT(A64_ADDX_REG(tab, tab, mask, ST_LSL, 4)); \
-	emith_read_r_r_offs_ptr(func, tab, 0); \
-	emith_read_r_r_offs(mask, tab, 8); \
+	EMIT(A64_ADDX_REG(tab, tab, mask, ST_LSL, SH2MAP_ENTRY_SHIFT)); \
+	emith_read_r_r_offs_ptr(func, tab, SH2MAP_ADDR_OFFS); \
+	emith_read_r_r_offs(mask, tab, SH2MAP_MASK_OFFS); \
 	EMIT(A64_ADDXS_REG(func, func, func, ST_LSL, 0)); \
 } while (0)
 
-// NB: assumes a, val are in arg0 and arg1, tab and func are temp
+// NB: assumes a is in arg0, val in arg1 is unused, tab is the map base, func is
+// temp. Leaves the handler in func and the bus wait of the access, already
+// shifted up by 12, in tab, for the caller to bill.
 #define emith_sh2_wcall(a, val, tab, func) do { \
 	emith_lsr(func, a, SH2_WRITE_SHIFT); \
-	emith_lsl(func, func, 3); \
-	emith_read_r_r_r_ptr(func, tab, func); \
-	emith_move_r_r_ptr(2, CONTEXT_REG); /* arg2 */ \
-	emith_abijump_reg(func); \
+	EMIT(A64_ADDX_REG(tab, tab, func, ST_LSL, SH2MAP_ENTRY_SHIFT)); \
+	emith_read_r_r_offs_ptr(func, tab, SH2MAP_ADDR_OFFS); /* handler */ \
+	emith_read_r_r_offs(tab, tab, SH2MAP_WAIT_OFFS); /* wait, already << 12 */ \
+	EMIT(A64_ADDX_REG(func, func, func, ST_LSL, 0)); \
 } while (0)
 
 #define emith_sh2_delay_loop(cycles, reg) do {			\
