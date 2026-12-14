@@ -2266,15 +2266,14 @@ int p32x_sh2_get_read_wait(u32 a, int size, SH2 *sh2)
   // 0x26 windows are cache-through and keep the uncached waits. Baked whatever
   // CE says (see bus.h), with the rate CCR selects now.
   if (sh2_map_ccr[sh2->is_slave] >= 0) {
-    int bp = (sh2_map_ccr[sh2->is_slave] & P32X_CCR_TW)
-      ? P32X_CACHE_MISS_BP_2K : P32X_CACHE_MISS_BP_4K;
+    int tw = sh2_map_ccr[sh2->is_slave] & P32X_CCR_TW;
     switch (idx) {
     case 0x02/2:
-      return P32X_ROM_RD_CACHE_ON(bp);
+      return P32X_ROM_RD_CACHE_ON(P32X_CACHE_BP(tw, ROM));
     case 0x04/2:
-      return P32X_DRAM_RD_CACHE_ON(bp);
+      return P32X_DRAM_RD_CACHE_ON(P32X_CACHE_BP(tw, DRAM));
     case 0x06/2:
-      return P32X_SDRAM_RD_CACHE_ON(bp);
+      return P32X_SDRAM_RD_CACHE_ON(P32X_CACHE_BP(tw, SDRAM));
     }
   }
 #endif
@@ -2654,14 +2653,14 @@ static void sh2_map_set_wait(sh2_memmap *m8, sh2_memmap *m16, sh2_memmap *m32,
 void Pico32xSetCCR(int slave, int ccr)
 {
   sh2_memmap *read8_map, *read16_map, *read32_map;
-  int bp, en, rom, rom32, dram, dram32, sdram;
+  int tw, en, rom, rom32, dram, dram32, sdram;
 
   ccr &= P32X_CCR_CE | P32X_CCR_TW;
   if (sh2_map_ccr[slave] == ccr)
     return;
   sh2_map_ccr[slave] = ccr;
   en = ccr & P32X_CCR_CE;
-  bp = (ccr & P32X_CCR_TW) ? P32X_CACHE_MISS_BP_2K : P32X_CACHE_MISS_BP_4K;
+  tw = ccr & P32X_CCR_TW;
 
   // No tcache drop here, a static read keeps the cached wait of the mode
   // selected when its block was translated, see P32X_DRC_ASSUME_CACHE_ON.
@@ -2670,9 +2669,9 @@ void Pico32xSetCCR(int slave, int ccr)
 
   if (en) {
     // mean of a hit and a line fill, for the geometry CCR selects
-    rom = rom32 = P32X_ROM_RD_CACHE_ON(bp);
-    dram = dram32 = P32X_DRAM_RD_CACHE_ON(bp);
-    sdram = P32X_SDRAM_RD_CACHE_ON(bp);
+    rom = rom32 = P32X_ROM_RD_CACHE_ON(P32X_CACHE_BP(tw, ROM));
+    dram = dram32 = P32X_DRAM_RD_CACHE_ON(P32X_CACHE_BP(tw, DRAM));
+    sdram = P32X_SDRAM_RD_CACHE_ON(P32X_CACHE_BP(tw, SDRAM));
   } else {
     // cache off: every access takes the bus
     rom    = P32X_BUS_BURN(P32X_ROM_CLOCKS);
