@@ -52,12 +52,12 @@ typedef struct SH2_
 	uint32_t	mach, macl;	// 58
 
 	// common
-	const void	*read8_map;
-	const void	*read16_map;
-	const void	*read32_map;
-	const void	**write8_tab;
-	const void	**write16_tab;
-	const void	**write32_tab;
+	const sh2_memmap	*read8_map;
+	const sh2_memmap	*read16_map;
+	const sh2_memmap	*read32_map;
+	const sh2_memmap	*write8_tab;
+	const sh2_memmap	*write16_tab;
+	const sh2_memmap	*write32_tab;
 
 	// drc stuff
 	int		drc_tmp;

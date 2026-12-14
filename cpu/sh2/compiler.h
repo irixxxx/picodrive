@@ -55,7 +55,8 @@ extern SH2 *sh2_drc_owner;
 #define SH2_SR_SET(sh2, v) ((sh2)->sr = (v))
 #endif
 
-// Bus waits go to the SR cycle count, which the DRC holds in a host register
-// (this needs DRC_DECLARE_SR), so billing costs no memory traffic.
-#define sh2_burn_cycles(sh2, n) \
-    SH2_SR_SET(sh2, SH2_SR_CUR(sh2) - ((n) << 12))
+// bus waits go to the SR cycle count, which the DRC keeps in a host register
+// (this needs DRC_DECLARE_SR)
+#define sh2_burn_cycles(sh2, n) do { \
+    SH2_SR_SET(sh2, SH2_SR_CUR(sh2) - ((n) << 12)); \
+  } while (0)

@@ -2691,25 +2691,45 @@ static int emit_get_rbase_and_offs(SH2 *sh2, sh2_reg_e r, int rmode, s32 *offs)
   return hr;
 }
 
+// Bus waits of the reads resolved at translation time, batched into the block's
+// cycle count. FLUSH_CYCLES() applies them where SR must be visible (call,
+// branch, block exit).
+static int drc_pending_burn;
+
+// burn a bus wait count known at translation time (the cache mode CCR selects
+// now; the tcache is flushed when it changes). Don't emit anything per access:
+// batch it with the instruction cycles the DRC already defers to FLUSH_CYCLES()
+// (handler calls, branches, block exits), so a static read costs no host insns.
+static void emit_burn_cycles_imm(int n)
+{
+  if (n > 0)
+    drc_pending_burn += n;
+}
+
 // read const data from const ROM address
 static int emit_get_rom_data(SH2 *sh2, sh2_reg_e r, s32 offs, int size, u32 *val)
 {
   u32 a, mask;
+  int wait;
 
   *val = 0;
-  if (gconst_get(r, &a)) {
-    a += offs;
-    // check if rom is memory mapped (not bank switched), and address is in rom
-    if (p32x_sh2_mem_is_rom(a, sh2) && p32x_sh2_get_mem_ptr(a, &mask, sh2) == sh2->p_rom) {
-      switch (size & MF_SIZEMASK) {
-      case 0:   *val = (s8)p32x_sh2_read8(a, sh2s);   break;  // 8
-      case 1:   *val = (s16)p32x_sh2_read16(a, sh2s); break;  // 16
-      case 2:   *val = p32x_sh2_read32(a, sh2s);      break;  // 32
-      }
-      return 1;
-    }
-  }
-  return 0;
+  if (!gconst_get(r, &a))
+    return 0;
+  a += offs;
+  // check if rom is memory mapped (not bank switched), and address is in rom
+  if (!p32x_sh2_mem_is_rom(a, sh2) ||
+      p32x_sh2_get_mem_ptr(a, &mask, sh2) != sh2->p_rom)
+    return 0;
+  // SSF2 banked ROM is handler-mapped; the read stub bills its map entry
+  wait = p32x_sh2_get_read_wait(a, size, sh2);
+  if (wait < 0)
+    return 0;
+  // wait >= 0 means the mapping is direct, so read it as plain guest memory:
+  // translation must not call a handler or touch the SoC SR
+  if (!p32x_sh2_read_direct(a, size & MF_SIZEMASK, sh2, val))
+    return 0;
+  emit_burn_cycles_imm(wait);
+  return 1;
 }
 
 static void emit_move_r_imm32(sh2_reg_e dst, u32 imm)
@@ -2782,11 +2802,8 @@ static int emit_memhandler_read(int size)
 
   emit_sync_t_to_sr();
   rcache_clean_tmp();
-#ifndef DRC_SR_REG
-  // must writeback cycles for poll detection stuff
-  if (guest_regs[SHR_SR].vreg != -1)
-    rcache_unmap_vreg(guest_regs[SHR_SR].vreg);
-#endif
+  // SR stays in its static host register; handler calls publish it
+  // (see sh2_generate_utils())
   rcache_invalidate_tmp();
 
   if (size & MF_POLLING)
@@ -2812,10 +2829,7 @@ static void emit_memhandler_write(int size)
 {
   emit_sync_t_to_sr();
   rcache_clean_tmp();
-#ifndef DRC_SR_REG
-  if (guest_regs[SHR_SR].vreg != -1)
-    rcache_unmap_vreg(guest_regs[SHR_SR].vreg);
-#endif
+  // SR is not evicted, see emit_memhandler_read()
   rcache_invalidate_tmp();
 
   switch (size & MF_SIZEMASK) {
@@ -2830,6 +2844,10 @@ static int emit_memhandler_read_rr(SH2 *sh2, sh2_reg_e rd, sh2_reg_e rs, s32 off
 {
   int hr, hr2;
   u32 val;
+#if PROPAGATE_CONSTANTS
+  u32 a0;
+  int wait;
+#endif
 
 #if PROPAGATE_CONSTANTS
   if (emit_get_rom_data(sh2, rs, offs, size, &val)) {
@@ -2847,8 +2865,11 @@ static int emit_memhandler_read_rr(SH2 *sh2, sh2_reg_e rd, sh2_reg_e rs, s32 off
   }
 
   val = size & MF_POSTINCR;
+  wait = gconst_get(rs, &a0) ? p32x_sh2_get_read_wait(a0 + offs, size, sh2) : -1;
   hr = emit_get_rbase_and_offs(sh2, rs, val ? RC_GR_RMW : RC_GR_READ, &offs);
   if (hr != -1) {
+    if (wait > 0)
+      emit_burn_cycles_imm(wait);
     if (rd == SHR_TMP)
       hr2 = rcache_get_tmp();
     else
@@ -3250,12 +3271,17 @@ static void emit_branch_linkage_code(SH2 *sh2, struct block_desc *block, int tca
   rcache_free_tmp(t_); \
 }
 
-#define FLUSH_CYCLES(sr) \
-  if (cycles > 0) \
-    emith_sub_r_imm(sr, cycles << 12); \
-  else if (cycles < 0) /* may happen after a branch not taken */ \
-    emith_add_r_imm(sr, -cycles << 12); \
+// apply the cycles accumulated since the last flush, including the bus waits of
+// statically resolved reads batched by emit_burn_cycles_imm()
+#define FLUSH_CYCLES(sr) do { \
+  int c_ = cycles + drc_pending_burn; \
+  drc_pending_burn = 0; \
+  if (c_ > 0) \
+    emith_sub_r_imm(sr, c_ << 12); \
+  else if (c_ < 0) /* may happen after a branch not taken */ \
+    emith_add_r_imm(sr, -c_ << 12); \
   cycles = 0; \
+} while (0)
 
 static void *dr_get_pc_base(u32 pc, SH2 *sh2);
 static void sh2_smc_rm_blocks(u32 a, int len, int tcache_id, int free);
@@ -3481,6 +3507,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
   // 3rd pass: actual compilation
   pc = base_pc;
   cycles = 0;
+  drc_pending_burn = 0;
   for (i = 0; pc < end_pc; i++)
   {
     u32 delay_dep_fw = 0, delay_dep_bk = 0;
@@ -3866,13 +3893,17 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
       if ((opd->imm && opd->imm >= base_pc && opd->imm < end_literals) ||
           p32x_sh2_mem_is_rom(opd->imm, sh2))
       {
-        if (opd->size == 2)
-          u = FETCH32(opd->imm);
-        else
-          u = (s16)FETCH_OP(opd->imm);
-        gconst_new(GET_Rn(), u);
+        int wait = p32x_sh2_get_read_wait(opd->imm, opd->size, sh2);
+        if (wait >= 0) {
+          emit_burn_cycles_imm(wait);
+          if (opd->size == 2)
+            u = FETCH32(opd->imm);
+          else
+            u = (s16)FETCH_OP(opd->imm);
+          gconst_new(GET_Rn(), u);
+          goto end_op;
+        }
       }
-      else
 #endif
       {
         if (opd->imm != 0) {
@@ -4682,7 +4713,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
           FLUSH_CYCLES(sr);
           rcache_get_reg_arg(0, GET_Rn(), NULL);
           tmp = emit_memhandler_read(0);
-          // the read dropped SR if it isn't statically mapped
+          // re-acquire SR: a handler may have left a new value in it
           sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
           emith_clr_t_cond(sr);
           emith_cmp_r_imm(tmp, 0);
@@ -4997,7 +5028,10 @@ end_op:
       if ((drcf.loop_type == OF_IDLE_LOOP ||
           (drcf.loop_type == OF_DELAY_LOOP && drcf.delay_reg >= 0)))
       {
-        // idle or delay loop
+        // idle or delay loop; it needs the waits of preceding static reads
+        // in its initial cycle count
+        cycles += drc_pending_burn;
+        drc_pending_burn = 0;
         emit_sync_t_to_sr();
         emith_sh2_delay_loop(cycles, drcf.delay_reg);
         rcache_unlock_all(); // may lock delay_reg
@@ -5288,6 +5322,29 @@ end_op:
   return block_entry_ptr;
 }
 
+// Bus handlers are tail-called with SR still in the host register when the DRC
+// owns one. Otherwise the billed count is published through the context, then
+// what the handler left there is taken back.
+#ifdef DRC_SR_REG
+#define EMITH_CALL_HANDLER(sr, reg)       emith_abijump_reg(reg)
+#define EMITH_CALL_HANDLER_FUNC(sr, func) emith_abijump(func)
+#else
+#define EMITH_CALL_HANDLER(sr, reg) do { \
+    emith_ctx_write(sr, SHR_SR * 4); \
+    emith_push_ret(-1); \
+    emith_abicall_reg(reg); \
+    emith_ctx_read(sr, SHR_SR * 4); \
+    emith_pop_and_ret(-1); \
+  } while (0)
+#define EMITH_CALL_HANDLER_FUNC(sr, func) do { \
+    emith_ctx_write(sr, SHR_SR * 4); \
+    emith_push_ret(-1); \
+    emith_abicall(func); \
+    emith_ctx_read(sr, SHR_SR * 4); \
+    emith_pop_and_ret(-1); \
+  } while (0)
+#endif
+
 static void sh2_generate_utils(void)
 {
   int arg0, arg1, arg2, arg3, sr, tmp, tmp2;
@@ -5300,119 +5357,171 @@ static void sh2_generate_utils(void)
   host_arg2reg(arg2, 2);
   host_arg2reg(arg3, 3);
 
-  // sh2_drc_write8(u32 a, u32 d)
+  // Every stub bills its map entry's wait (already << 12) with one subtract,
+  // from SR in its static host register (the block's count). The wait load sits
+  // a few insns before the subtract; arm32 stalls on a fresh load.
+
+  // sh2_drc_write8(u32 a, u32 d) -- bills the bus wait from the map entry and
+  // calls the handler, which never touches the cycle count
   sh2_drc_write8 = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg2, offsetof(SH2, write8_tab));
   emith_sh2_wcall(arg0, arg1, arg2, arg3);
+  emith_sub_r_r(sr, arg2);
+  emith_move_r_r_ptr(arg2, CONTEXT_REG);
+  EMITH_CALL_HANDLER(sr, arg3);
+  rcache_flush();
   emith_flush();
 
   // sh2_drc_write16(u32 a, u32 d)
   sh2_drc_write16 = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg2, offsetof(SH2, write16_tab));
   emith_sh2_wcall(arg0, arg1, arg2, arg3);
+  emith_sub_r_r(sr, arg2);
+  emith_move_r_r_ptr(arg2, CONTEXT_REG);
+  EMITH_CALL_HANDLER(sr, arg3);
+  rcache_flush();
   emith_flush();
 
   // sh2_drc_write32(u32 a, u32 d)
   sh2_drc_write32 = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg2, offsetof(SH2, write32_tab));
   emith_sh2_wcall(arg0, arg1, arg2, arg3);
+  emith_sub_r_r(sr, arg2);
+  emith_move_r_r_ptr(arg2, CONTEXT_REG);
+  EMITH_CALL_HANDLER(sr, arg3);
+  rcache_flush();
   emith_flush();
 
   // d = sh2_drc_read8(u32 a)
   sh2_drc_read8 = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read8_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
   EMITH_JMP_START(DCOND_CS);
+  emith_read_r_r_offs(arg1, arg1, SH2MAP_WAIT_OFFS);
   emith_and_r_r(arg0, arg3);
+  emith_sub_r_r(sr, arg1);
   emit_le_ptr8(arg0);
   emith_read8s_r_r_r(RET_REG, arg2, arg0);
   emith_ret();
   EMITH_JMP_END(DCOND_CS);
+  // handler-backed: the map entry bills whether the read is direct or
+  // not (CS0 and SSF2 ROM used to burn this inside the handler)
+  emith_read_r_r_offs(arg3, arg1, SH2MAP_WAIT_OFFS);
   emith_move_r_r_ptr(arg1, CONTEXT_REG);
-  emith_abijump_reg(arg2);
+  emith_sub_r_r(sr, arg3);
+  EMITH_CALL_HANDLER(sr, arg2);
+  rcache_flush();
   emith_flush();
 
   // d = sh2_drc_read16(u32 a)
   sh2_drc_read16 = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read16_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
   EMITH_JMP_START(DCOND_CS);
+  emith_read_r_r_offs(arg1, arg1, SH2MAP_WAIT_OFFS);
   emith_and_r_r(arg0, arg3);
+  emith_sub_r_r(sr, arg1);
   emith_read16s_r_r_r(RET_REG, arg2, arg0);
   emith_ret();
   EMITH_JMP_END(DCOND_CS);
+  emith_read_r_r_offs(arg3, arg1, SH2MAP_WAIT_OFFS);
   emith_move_r_r_ptr(arg1, CONTEXT_REG);
-  emith_abijump_reg(arg2);
+  emith_sub_r_r(sr, arg3);
+  EMITH_CALL_HANDLER(sr, arg2);
+  rcache_flush();
   emith_flush();
 
   // d = sh2_drc_read32(u32 a)
   sh2_drc_read32 = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read32_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
   EMITH_JMP_START(DCOND_CS);
+  emith_read_r_r_offs(arg1, arg1, SH2MAP_WAIT_OFFS);
   emith_and_r_r(arg0, arg3);
+  emith_sub_r_r(sr, arg1);
   emith_read_r_r_r(RET_REG, arg2, arg0);
   emit_le_swap(RET_REG);
   emith_ret();
   EMITH_JMP_END(DCOND_CS);
+  emith_read_r_r_offs(arg3, arg1, SH2MAP_WAIT_OFFS);
   emith_move_r_r_ptr(arg1, CONTEXT_REG);
-  emith_abijump_reg(arg2);
+  emith_sub_r_r(sr, arg3);
+  EMITH_CALL_HANDLER(sr, arg2);
+  rcache_flush();
   emith_flush();
 
   // d = sh2_drc_read8_poll(u32 a)
   sh2_drc_read8_poll = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read8_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
   EMITH_SJMP_START(DCOND_CC);
+  emith_read_r_r_offs(arg3, arg1, SH2MAP_WAIT_OFFS);
   emith_move_r_r_ptr(arg1, CONTEXT_REG);
-  emith_abijump_reg(arg2);
+  emith_sub_r_r(sr, arg3);
+  EMITH_CALL_HANDLER(sr, arg2);
   EMITH_SJMP_END(DCOND_CC);
-  emith_and_r_r_r(arg1, arg0, arg3);
-  emit_le_ptr8(arg1);
-  emith_read8s_r_r_r(arg1, arg2, arg1);
-  emith_push_ret(arg1);
+  emith_read_r_r_offs(arg1, arg1, SH2MAP_WAIT_OFFS);
+  emith_and_r_r_r(arg3, arg0, arg3);
+  emith_sub_r_r(sr, arg1);
+  emit_le_ptr8(arg3);
+  emith_read8s_r_r_r(arg1, arg2, arg3);
   emith_move_r_r_ptr(arg2, CONTEXT_REG);
-  emith_abicall(p32x_sh2_poll_memory8);
-  emith_pop_and_ret(arg1);
+  EMITH_CALL_HANDLER_FUNC(sr, p32x_sh2_poll_memory8);
+  rcache_flush();
   emith_flush();
 
   // d = sh2_drc_read16_poll(u32 a)
   sh2_drc_read16_poll = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read16_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
   EMITH_SJMP_START(DCOND_CC);
+  emith_read_r_r_offs(arg3, arg1, SH2MAP_WAIT_OFFS);
   emith_move_r_r_ptr(arg1, CONTEXT_REG);
-  emith_abijump_reg(arg2);
+  emith_sub_r_r(sr, arg3);
+  EMITH_CALL_HANDLER(sr, arg2);
   EMITH_SJMP_END(DCOND_CC);
-  emith_and_r_r_r(arg1, arg0, arg3);
-  emith_read16s_r_r_r(arg1, arg2, arg1);
-  emith_push_ret(arg1);
+  emith_read_r_r_offs(arg1, arg1, SH2MAP_WAIT_OFFS);
+  emith_and_r_r_r(arg3, arg0, arg3);
+  emith_sub_r_r(sr, arg1);
+  emith_read16s_r_r_r(arg1, arg2, arg3);
   emith_move_r_r_ptr(arg2, CONTEXT_REG);
-  emith_abicall(p32x_sh2_poll_memory16);
-  emith_pop_and_ret(arg1);
+  EMITH_CALL_HANDLER_FUNC(sr, p32x_sh2_poll_memory16);
+  rcache_flush();
   emith_flush();
 
   // d = sh2_drc_read32_poll(u32 a)
   sh2_drc_read32_poll = (void *)tcache_ptr;
+  sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read32_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
   EMITH_SJMP_START(DCOND_CC);
+  emith_read_r_r_offs(arg3, arg1, SH2MAP_WAIT_OFFS);
   emith_move_r_r_ptr(arg1, CONTEXT_REG);
-  emith_abijump_reg(arg2);
+  emith_sub_r_r(sr, arg3);
+  EMITH_CALL_HANDLER(sr, arg2);
   EMITH_SJMP_END(DCOND_CC);
-  emith_and_r_r_r(arg1, arg0, arg3);
-  emith_read_r_r_r(arg1, arg2, arg1);
+  emith_read_r_r_offs(arg1, arg1, SH2MAP_WAIT_OFFS);
+  emith_and_r_r_r(arg3, arg0, arg3);
+  emith_sub_r_r(sr, arg1);
+  emith_read_r_r_r(arg1, arg2, arg3);
   emit_le_swap(arg1);
-  emith_push_ret(arg1);
   emith_move_r_r_ptr(arg2, CONTEXT_REG);
-  emith_abicall(p32x_sh2_poll_memory32);
-  emith_pop_and_ret(arg1);
+  EMITH_CALL_HANDLER_FUNC(sr, p32x_sh2_poll_memory32);
+  rcache_flush();
   emith_flush();
 
   // sh2_drc_exit(u32 pc)
@@ -5549,19 +5658,26 @@ static void sh2_generate_utils(void)
   emith_clear_msb(tmp, tmp, 22);
   emith_move_r_r_ptr(arg2, CONTEXT_REG);
   rcache_invalidate_tmp();
-  emith_abicall(p32x_sh2_write32); // XXX: use sh2_drc_write32?
+  emith_abicall(p32x_soc_write32); // XXX: use sh2_drc_write32?
   // push PC
   rcache_get_reg_arg(0, SHR_SP, NULL);
   rcache_get_reg_arg(1, SHR_PC, NULL);
   emith_move_r_r_ptr(arg2, CONTEXT_REG);
   rcache_invalidate_tmp();
-  emith_abicall(p32x_sh2_write32);
+  emith_abicall(p32x_soc_write32);
   // update I, cycles, do callback
   emith_ctx_read(arg1, offsetof(SH2, pending_level));
   sr = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
   emith_bic_r_imm(sr, I);
   emith_or_r_r_lsl(sr, arg1, I_SHIFT);
   emith_sub_r_imm(sr, 13 << 12); // at least 13 cycles
+#ifndef DRC_SR_REG
+  // Publish the new I mask: without the pinned register the callbacks below
+  // read SR from the context copy and would dispatch on the pre-irq mask, so
+  // the guest runs the wrong handler (Star Wars' slave WDT handler never runs
+  // and its sh2 handshake hangs).
+  emith_ctx_write(sr, SHR_SR * 4);
+#endif
   rcache_flush();
   emith_move_r_r_ptr(arg0, CONTEXT_REG);
   emith_abicall_ctx(offsetof(SH2, irq_callback)); // vector = sh2->irq_callback(sh2, level);
@@ -5889,23 +6005,23 @@ static void state_dump(void)
   SH2_DUMP(&sh2s[0], "master");
   printf("VBR msh2: %lx\n", (ulong)sh2s[0].vbr);
   for (i = 0; i < 0x60; i++) {
-    printf("%08lx ",(ulong)p32x_sh2_read32(sh2s[0].vbr + i*4, &sh2s[0]));
+    printf("%08lx ",(ulong)p32x_soc_read32(sh2s[0].vbr + i*4, &sh2s[0]));
     if ((i+1) % 8 == 0) printf("\n");
   }
   printf("stack msh2: %lx\n", (ulong)sh2s[0].r[15]);
   for (i = -0x30; i < 0x30; i++) {
-    printf("%08lx ",(ulong)p32x_sh2_read32(sh2s[0].r[15] + i*4, &sh2s[0]));
+    printf("%08lx ",(ulong)p32x_soc_read32(sh2s[0].r[15] + i*4, &sh2s[0]));
     if ((i+1) % 8 == 0) printf("\n");
   }
   SH2_DUMP(&sh2s[1], "slave");
   printf("VBR ssh2: %lx\n", (ulong)sh2s[1].vbr);
   for (i = 0; i < 0x60; i++) {
-    printf("%08lx ",(ulong)p32x_sh2_read32(sh2s[1].vbr + i*4, &sh2s[1]));
+    printf("%08lx ",(ulong)p32x_soc_read32(sh2s[1].vbr + i*4, &sh2s[1]));
     if ((i+1) % 8 == 0) printf("\n");
   }
   printf("stack ssh2: %lx\n", (ulong)sh2s[1].r[15]);
   for (i = -0x30; i < 0x30; i++) {
-    printf("%08lx ",(ulong)p32x_sh2_read32(sh2s[1].r[15] + i*4, &sh2s[1]));
+    printf("%08lx ",(ulong)p32x_soc_read32(sh2s[1].r[15] + i*4, &sh2s[1]));
     if ((i+1) % 8 == 0) printf("\n");
   }
 #endif

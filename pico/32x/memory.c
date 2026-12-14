@@ -176,8 +176,9 @@ void NOINLINE p32x_sh2_poll_event(u32 a, SH2 *sh2, u32 flags, u32 m68k_cycles)
     sh2->state &= ~flags;
   }
 
-  if (!(sh2->state & (SH2_STATE_CPOLL|SH2_STATE_VPOLL|SH2_STATE_RPOLL)))
+  if (!(sh2->state & (SH2_STATE_CPOLL|SH2_STATE_VPOLL|SH2_STATE_RPOLL))) {
     sh2->poll_addr = sh2->poll_cycles = sh2->poll_cnt = 0;
+  }
 }
 
 // clear poll detection state, so the CPUs restart from a known point.
@@ -1533,8 +1534,6 @@ static u32 REGPARM(2) sh2_read8_cs0(u32 a, SH2 *sh2)
 {
   u32 d = 0;
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_CS0_CLOCKS));
-
   // the vdp is polled far more than the sys regs at 8 bit, the reverse of the
   // 16 and 32 bit reads: 59.7% of the cs0 reads at 8 bit hit the vdp, 84.7%
   // and 99.9% of the 16 and 32 bit ones the sys regs (16 titles, 1800 frames)
@@ -1584,7 +1583,7 @@ static u32 REGPARM(2) sh2_read8_rom(u32 a, SH2 *sh2)
   u32 bank = carthw_ssf2_banks[(a >> 19) & 7] << 19;
   s8 *p = sh2->p_rom;
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_ROM_CLOCKS));
+  // the rom wait is billed from the map entry (see sh2_map_set_wait())
   return p[MEM_BE2(bank + (a & 0x7ffff))];
 }
 
@@ -1599,8 +1598,6 @@ static u32 REGPARM(2) sh2_read16_unmapped(u32 a, SH2 *sh2)
 static u32 REGPARM(2) sh2_read16_cs0(u32 a, SH2 *sh2)
 {
   u32 d = 0;
-
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_CS0_CLOCKS));
 
   if ((a & 0x3ffc0) == 0x4000) {
     d = p32x_sh2reg_read16(a, sh2);
@@ -1641,7 +1638,6 @@ static u32 REGPARM(2) sh2_read16_rom(u32 a, SH2 *sh2)
   u32 bank = carthw_ssf2_banks[(a >> 19) & 7] << 19;
   s16 *p = sh2->p_rom;
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_ROM_CLOCKS));
   return p[(bank + (a & 0x7fffe)) / 2];
 }
 
@@ -1654,11 +1650,12 @@ static u32 REGPARM(2) sh2_read32_unmapped(u32 a, SH2 *sh2)
 
 static u32 REGPARM(2) sh2_read32_cs0(u32 a, SH2 *sh2)
 {
-  u32 d1 = sh2_read16_cs0(a, sh2) << 16, d2 = sh2_read16_cs0(a + 2, sh2) << 16;
+  u32 d1 = sh2_read16_cs0(a, sh2) << 16, d2;
 
-  // one instruction, two bus cycles: only the first one gives up its address
-  // phase to the instruction cycle the core already bills
-  sh2_burn_cycles(sh2, P32X_INS_CYCLE);
+  // the map bills the first bus cycle before the handler runs; the second one
+  // starts after it and no instruction cycle is left to hide its address phase
+  sh2_burn_cycles(sh2, P32X_CS0_CLOCKS);
+  d2 = sh2_read16_cs0(a + 2, sh2) << 16;
   return d1 | (d2 >> 16);
 }
 
@@ -1668,7 +1665,6 @@ static u32 REGPARM(2) sh2_read32_rom(u32 a, SH2 *sh2)
   u32 *p = sh2->p_rom;
   u32 d;
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_ROM32_CLOCKS));
   d = p[(bank + (a & 0x7fffc)) / 4];
   return CPU_BE2(d);
 }
@@ -1762,8 +1758,6 @@ extern void REGPARM(3) sh2_write8_da(u32 a, u32 d, SH2 *sh2);
 #else
 static void REGPARM(3) sh2_write8_dram(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS));
-
   sh2_write8_dramN(sh2->p_dram, a, d);
 }
 
@@ -1772,7 +1766,6 @@ static void REGPARM(3) sh2_write8_sdram(u32 a, u32 d, SH2 *sh2)
   u32 a1 = MEM_BE2(a & 0x3ffff);
   ((u8 *)sh2->p_sdram)[a1] = d;
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_SDRAM_WR_CLOCKS));
 #ifdef DRC_SH2
   u8 *p = sh2->p_drcblk_ram;
   u32 t = p[a1 >> SH2_DRCBLK_RAM_SHIFT];
@@ -1812,7 +1805,6 @@ static void REGPARM(3) sh2_write16_unmapped(u32 a, u32 d, SH2 *sh2)
 
 static void REGPARM(3) sh2_write16_cs0(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_CS0_CLOCKS));
   if (((EL_LOGMASK & EL_PWM) || (a & 0x30) != 0x30)) // hide PWM
     elprintf_sh2(sh2, EL_32X, "w16 [%08x]     %04x @%06x",
       a, d & 0xffff, sh2_pc(sh2));
@@ -1851,8 +1843,6 @@ extern void REGPARM(3) sh2_write16_da(u32 a, u32 d, SH2 *sh2);
 #else
 static void REGPARM(3) sh2_write16_dram(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS));
-
   sh2_write16_dramN(sh2->p_dram, a, d);
 }
 
@@ -1861,7 +1851,6 @@ static void REGPARM(3) sh2_write16_sdram(u32 a, u32 d, SH2 *sh2)
   u32 a1 = a & 0x3fffe;
   ((u16 *)sh2->p_sdram)[a1 / 2] = d;
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_SDRAM_WR_CLOCKS));
 #ifdef DRC_SH2
   u8 *p = sh2->p_drcblk_ram;
   u32 t = p[a1 >> SH2_DRCBLK_RAM_SHIFT];
@@ -1906,6 +1895,8 @@ static void REGPARM(3) sh2_write32_unmapped(u32 a, u32 d, SH2 *sh2)
 static void REGPARM(3) sh2_write32_cs0(u32 a, u32 d, SH2 *sh2)
 {
   sh2_write16_cs0(a, d >> 16, sh2);
+  // as in sh2_read32_cs0(), the second bus cycle pays its whole cost here
+  sh2_burn_cycles(sh2, P32X_CS0_CLOCKS);
   sh2_write16_cs0(a + 2, d, sh2);
 }
 
@@ -1930,8 +1921,6 @@ extern void REGPARM(3) sh2_write32_da(u32 a, u32 d, SH2 *sh2);
 #else
 static void REGPARM(3) sh2_write32_dram(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(P32X_DRAM_WR32_CLOCKS));
-
   sh2_write32_dramN(sh2->p_dram, a, d);
 }
 
@@ -1940,7 +1929,6 @@ static void REGPARM(3) sh2_write32_sdram(u32 a, u32 d, SH2 *sh2)
   u32 a1 = a & 0x3fffc;
   *(u32 *)((char*)sh2->p_sdram + a1) = CPU_BE2(d);
 
-  sh2_burn_cycles(sh2, P32X_BUS_BURN(2 * P32X_SDRAM_WR_CLOCKS));
 #ifdef DRC_SH2
   u8 *p = sh2->p_drcblk_ram;
   u32 t = p[a1 >> SH2_DRCBLK_RAM_SHIFT];
@@ -1991,7 +1979,7 @@ static int sh2_map_ccr[2] = { -1, -1 };
 // the count is put back (soc.h), and the map entry's wait is not billed.
 u32 p32x_soc_read8_raw(u32 a, SH2 *sh2)
 {
-  const sh2_memmap *sh2_map = (const sh2_memmap *)sh2->read8_map + SH2MAP_ADDR2OFFS_R(a);
+  const sh2_memmap *sh2_map = sh2->read8_map + SH2MAP_ADDR2OFFS_R(a);
   uptr p = sh2_map->addr;
 
   if (!map_flag_set(p))
@@ -2001,7 +1989,7 @@ u32 p32x_soc_read8_raw(u32 a, SH2 *sh2)
 
 u32 p32x_soc_read16_raw(u32 a, SH2 *sh2)
 {
-  const sh2_memmap *sh2_map = (const sh2_memmap *)sh2->read16_map + SH2MAP_ADDR2OFFS_R(a);
+  const sh2_memmap *sh2_map = sh2->read16_map + SH2MAP_ADDR2OFFS_R(a);
   uptr p = sh2_map->addr;
 
   if (!map_flag_set(p))
@@ -2011,7 +1999,7 @@ u32 p32x_soc_read16_raw(u32 a, SH2 *sh2)
 
 u32 p32x_soc_read32_raw(u32 a, SH2 *sh2)
 {
-  const sh2_memmap *sh2_map = (const sh2_memmap *)sh2->read32_map + SH2MAP_ADDR2OFFS_R(a);
+  const sh2_memmap *sh2_map = sh2->read32_map + SH2MAP_ADDR2OFFS_R(a);
   uptr p = sh2_map->addr;
 
   if (!map_flag_set(p)) {
@@ -2023,25 +2011,28 @@ u32 p32x_soc_read32_raw(u32 a, SH2 *sh2)
 
 void p32x_soc_write8_raw(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_write_handler *wh = sh2->write8_tab[SH2MAP_ADDR2OFFS_W(a)];
-  wh(a, d, sh2);
+  const sh2_memmap *mm = sh2->write8_tab + SH2MAP_ADDR2OFFS_W(a);
+
+  ((sh2_write_handler *)(mm->addr << 1))(a, d, sh2);
 }
 
 void p32x_soc_write16_raw(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_write_handler *wh = sh2->write16_tab[SH2MAP_ADDR2OFFS_W(a)];
-  wh(a, d, sh2);
+  const sh2_memmap *mm = sh2->write16_tab + SH2MAP_ADDR2OFFS_W(a);
+
+  ((sh2_write_handler *)(mm->addr << 1))(a, d, sh2);
 }
 
 void p32x_soc_write32_raw(u32 a, u32 d, SH2 *sh2)
 {
-  sh2_write_handler *wh = sh2->write32_tab[SH2MAP_ADDR2OFFS_W(a)];
-  wh(a, d, sh2);
+  const sh2_memmap *mm = sh2->write32_tab + SH2MAP_ADDR2OFFS_W(a);
+
+  ((sh2_write_handler *)(mm->addr << 1))(a, d, sh2);
 }
 
 u32 REGPARM(2) p32x_soc_read8(u32 a, SH2 *sh2)
 {
-  const sh2_memmap *sh2_map = (const sh2_memmap *)sh2->read8_map + SH2MAP_ADDR2OFFS_R(a);
+  const sh2_memmap *sh2_map = sh2->read8_map + SH2MAP_ADDR2OFFS_R(a);
   uptr p = sh2_map->addr;
   u32 d, sr;
 
@@ -2056,7 +2047,7 @@ u32 REGPARM(2) p32x_soc_read8(u32 a, SH2 *sh2)
 
 u32 REGPARM(2) p32x_soc_read16(u32 a, SH2 *sh2)
 {
-  const sh2_memmap *sh2_map = (const sh2_memmap *)sh2->read16_map + SH2MAP_ADDR2OFFS_R(a);
+  const sh2_memmap *sh2_map = sh2->read16_map + SH2MAP_ADDR2OFFS_R(a);
   uptr p = sh2_map->addr;
   u32 d, sr;
 
@@ -2071,7 +2062,7 @@ u32 REGPARM(2) p32x_soc_read16(u32 a, SH2 *sh2)
 
 u32 REGPARM(2) p32x_soc_read32(u32 a, SH2 *sh2)
 {
-  const sh2_memmap *sh2_map = (const sh2_memmap *)sh2->read32_map + SH2MAP_ADDR2OFFS_R(a);
+  const sh2_memmap *sh2_map = sh2->read32_map + SH2MAP_ADDR2OFFS_R(a);
   uptr p = sh2_map->addr;
   u32 d, sr;
 
@@ -2130,8 +2121,9 @@ u32 REGPARM(2) p32x_sh2_read8(u32 a, SH2 *sh2)
 
   sh2_map += SH2MAP_ADDR2OFFS_R(a);
   p = sh2_map->addr;
+  // the bus wait is in the map entry whether the read is direct or not
+  sh2->icount -= sh2_map->wait >> 12;
   if (!map_flag_set(p)) {
-    sh2->icount -= sh2_map->wait >> 12;
     d = *(s8 *)((p << 1) + MEM_BE2(a & sh2_map->mask));
   } else {
     IP_COMBINE_SR(sh2);
@@ -2150,8 +2142,8 @@ u32 REGPARM(2) p32x_sh2_read16(u32 a, SH2 *sh2)
 
   sh2_map += SH2MAP_ADDR2OFFS_R(a);
   p = sh2_map->addr;
+  sh2->icount -= sh2_map->wait >> 12;
   if (!map_flag_set(p)) {
-    sh2->icount -= sh2_map->wait >> 12;
     d = *(s16 *)((p << 1) + (a & sh2_map->mask));
   } else {
     IP_COMBINE_SR(sh2);
@@ -2170,9 +2162,9 @@ u32 REGPARM(2) p32x_sh2_read32(u32 a, SH2 *sh2)
 
   sh2_map += SH2MAP_ADDR2OFFS_R(a);
   p = sh2_map->addr;
+  sh2->icount -= sh2_map->wait >> 12;
   if (!map_flag_set(p)) {
     u32 *pd = (u32 *)((p << 1) + (a & sh2_map->mask));
-    sh2->icount -= sh2_map->wait >> 12;
     d = CPU_BE2(*pd);
   } else {
     IP_COMBINE_SR(sh2);
@@ -2182,36 +2174,36 @@ u32 REGPARM(2) p32x_sh2_read32(u32 a, SH2 *sh2)
   return d;
 }
 
+// The bus wait of a write lives in its map entry (see the write maps) and is
+// billed here instead of in the handler. The DRC write stub does the same in
+// generated code (emith_sh2_wcall()).
 void REGPARM(3) p32x_sh2_write8(u32 a, u32 d, SH2 *sh2)
 {
-  const void **sh2_wmap = sh2->write8_tab;
-  sh2_write_handler *wh;
+  const sh2_memmap *mm = sh2->write8_tab + SH2MAP_ADDR2OFFS_W(a);
 
+  sh2->icount -= mm->wait >> 12;
   IP_COMBINE_SR(sh2);
-  wh = sh2_wmap[SH2MAP_ADDR2OFFS_W(a)];
-  wh(a, d, sh2);
+  ((sh2_write_handler *)(mm->addr << 1))(a, d, sh2);
   IP_SPLIT_SR(sh2);
 }
 
 void REGPARM(3) p32x_sh2_write16(u32 a, u32 d, SH2 *sh2)
 {
-  const void **sh2_wmap = sh2->write16_tab;
-  sh2_write_handler *wh;
+  const sh2_memmap *mm = sh2->write16_tab + SH2MAP_ADDR2OFFS_W(a);
 
+  sh2->icount -= mm->wait >> 12;
   IP_COMBINE_SR(sh2);
-  wh = sh2_wmap[SH2MAP_ADDR2OFFS_W(a)];
-  wh(a, d, sh2);
+  ((sh2_write_handler *)(mm->addr << 1))(a, d, sh2);
   IP_SPLIT_SR(sh2);
 }
 
 void REGPARM(3) p32x_sh2_write32(u32 a, u32 d, SH2 *sh2)
 {
-  const void **sh2_wmap = sh2->write32_tab;
-  sh2_write_handler *wh;
+  const sh2_memmap *mm = sh2->write32_tab + SH2MAP_ADDR2OFFS_W(a);
 
+  sh2->icount -= mm->wait >> 12;
   IP_COMBINE_SR(sh2);
-  wh = sh2_wmap[SH2MAP_ADDR2OFFS_W(a)];
-  wh(a, d, sh2);
+  ((sh2_write_handler *)(mm->addr << 1))(a, d, sh2);
   IP_SPLIT_SR(sh2);
 }
 
@@ -2239,9 +2231,9 @@ void *p32x_sh2_get_mem_ptr(u32 a, u32 *mask, SH2 *sh2)
   return ret;
 }
 
-// Wait cycles of a direct-mapped read, -1 if it's handler-backed (the handler
-// bills its own cycles, e.g. SSF2 banked ROM).
-// read map of an access size (0/1/2 = 8/16/32 bit)
+// Wait cycles of a read that needs no handler call, -1 if handler-backed: the
+// read stub bills the map entry either way, only the value needs the handler.
+// size is the read map (0/1/2 = 8/16/32 bit).
 static const sh2_memmap *sh2_rd_map(SH2 *sh2, int size)
 {
   switch (size & 3) {
@@ -2300,9 +2292,9 @@ int p32x_sh2_read_direct(u32 a, int size, SH2 *sh2, u32 *d)
   return 1;
 }
 
-// Instruction fetch for the interpreter. The core charges the instruction
-// itself, so direct-mapped memory is read without bus accounting or the SoC SR
-// scope; handler-backed fetches (BIOS, SSF2 banked ROM) still go through the bus.
+// Instruction fetch for the interpreter. As in generated code a fetch pays no
+// bus wait: direct-mapped memory is read without the SoC SR scope,
+// handler-backed memory (BIOS, SSF2 banked ROM) still goes through its handler.
 u32 REGPARM(2) p32x_sh2_fetch16(u32 a, SH2 *sh2)
 {
   u32 d;
@@ -2610,9 +2602,11 @@ static void get_bios(void)
 
 static sh2_memmap msh2_read8_map[0x80], msh2_read16_map[0x80],  msh2_read32_map[0x80];
 static sh2_memmap ssh2_read8_map[0x80], ssh2_read16_map[0x80],  ssh2_read32_map[0x80];
-// for writes we are using handlers only
-static sh2_write_handler *msh2_write8_map[0x80], *msh2_write16_map[0x80], *msh2_write32_map[0x80];
-static sh2_write_handler *ssh2_write8_map[0x80], *ssh2_write16_map[0x80], *ssh2_write32_map[0x80];
+// writes are handler-only, but keep the read map entry shape: the wait rides in
+// its own word. The DRC write stub and p32x_sh2_write*() bill it, a handler
+// must not touch the cycle count.
+static sh2_memmap msh2_write8_map[0x80], msh2_write16_map[0x80], msh2_write32_map[0x80];
+static sh2_memmap ssh2_write8_map[0x80], ssh2_write16_map[0x80], ssh2_write32_map[0x80];
 
 void Pico32xSwapDRAM(int b)
 {
@@ -2635,12 +2629,10 @@ void Pico32xSwapDRAM(int b)
   msh2.p_dram  = ssh2.p_dram  = Pico32xMem->dram[b];
 }
 
-// NB: the map entry keeps the bus wait of an access in its wait word, for
-// handler-backed areas as well as direct ones:
-// - cache-through accesses pay the bus total minus the instruction cycle the
-//   core already bills; the totals are in bus.h.
-// - cached accesses pay only misses; a hit has no latency (SH7604 doc). At
-//   the 15% miss rate that is about 1 cycle per read, rounded up 1/2/2/2.
+// NB: the map entry keeps the bus wait of an access in its wait word, shifted
+// up by 12, for handler-backed areas as well as direct ones: cache-through
+// accesses pay the bus total minus the instruction cycle, cached ones pay the
+// mean of a hit and a line fill (see bus.h).
 
 // set the wait word of one slot in each map
 static void sh2_map_set_wait(sh2_memmap *m8, sh2_memmap *m16, sh2_memmap *m32,
@@ -2784,50 +2776,50 @@ void PicoMemSetup32x(void)
   }
 
   for (i = 0; i < ARRAY_SIZE(msh2_write8_map); i++) {
-    msh2_write8_map[i]       = sh2_write8_unmapped;
-    msh2_write16_map[i]      = sh2_write16_unmapped;
-    msh2_write32_map[i]      = sh2_write32_unmapped;
+    msh2_write8_map[i].addr   = MAP_HANDLER(sh2_write8_unmapped);
+    msh2_write16_map[i].addr  = MAP_HANDLER(sh2_write16_unmapped);
+    msh2_write32_map[i].addr  = MAP_HANDLER(sh2_write32_unmapped);
   }
 
   // "purge area"
   for (i = 0x40; i <= 0x5f; i++) {
-    msh2_write8_map[i >> 1]  =
-    msh2_write16_map[i >> 1] =
-    msh2_write32_map[i >> 1] = sh2_write_ignore;
+    msh2_write8_map[i >> 1].addr  =
+    msh2_write16_map[i >> 1].addr =
+    msh2_write32_map[i >> 1].addr = MAP_HANDLER(sh2_write_ignore);
   }
 
   // CS0
   msh2_read8_map[0x00/2].addr  = msh2_read8_map[0x20/2].addr  = MAP_HANDLER(sh2_read8_cs0);
   msh2_read16_map[0x00/2].addr = msh2_read16_map[0x20/2].addr = MAP_HANDLER(sh2_read16_cs0);
   msh2_read32_map[0x00/2].addr = msh2_read32_map[0x20/2].addr = MAP_HANDLER(sh2_read32_cs0);
-  msh2_write8_map[0x00/2]  = msh2_write8_map[0x20/2]  = sh2_write8_cs0;
-  msh2_write16_map[0x00/2] = msh2_write16_map[0x20/2] = sh2_write16_cs0;
-  msh2_write32_map[0x00/2] = msh2_write32_map[0x20/2] = sh2_write32_cs0;
+  msh2_write8_map[0x00/2].addr  = msh2_write8_map[0x20/2].addr  = MAP_HANDLER(sh2_write8_cs0);
+  msh2_write16_map[0x00/2].addr = msh2_write16_map[0x20/2].addr = MAP_HANDLER(sh2_write16_cs0);
+  msh2_write32_map[0x00/2].addr = msh2_write32_map[0x20/2].addr = MAP_HANDLER(sh2_write32_cs0);
   // CS1 - ROM
   bank_switch_rom_sh2();
   for (rs = 0x8000; rs < Pico.romsize && rs < 0x400000; rs *= 2) ; 
   msh2_read8_map[0x02/2].mask  = msh2_read8_map[0x22/2].mask  = rs-1;
   msh2_read16_map[0x02/2].mask = msh2_read16_map[0x22/2].mask = rs-1;
   msh2_read32_map[0x02/2].mask = msh2_read32_map[0x22/2].mask = rs-1;
-  msh2_write16_map[0x02/2] = msh2_write16_map[0x22/2] = sh2_write16_rom;
-  msh2_write32_map[0x02/2] = msh2_write32_map[0x22/2] = sh2_write32_rom;
+  msh2_write16_map[0x02/2].addr = msh2_write16_map[0x22/2].addr = MAP_HANDLER(sh2_write16_rom);
+  msh2_write32_map[0x02/2].addr = msh2_write32_map[0x22/2].addr = MAP_HANDLER(sh2_write32_rom);
   // CS2 - DRAM 
   msh2_read8_map[0x04/2].mask  = msh2_read8_map[0x24/2].mask  = 0x01ffff;
   msh2_read16_map[0x04/2].mask = msh2_read16_map[0x24/2].mask = 0x01fffe;
   msh2_read32_map[0x04/2].mask = msh2_read32_map[0x24/2].mask = 0x01fffc;
-  msh2_write8_map[0x04/2]  = msh2_write8_map[0x24/2]  = sh2_write8_dram;
-  msh2_write16_map[0x04/2] = msh2_write16_map[0x24/2] = sh2_write16_dram;
-  msh2_write32_map[0x04/2] = msh2_write32_map[0x24/2] = sh2_write32_dram;
+  msh2_write8_map[0x04/2].addr  = msh2_write8_map[0x24/2].addr  = MAP_HANDLER(sh2_write8_dram);
+  msh2_write16_map[0x04/2].addr = msh2_write16_map[0x24/2].addr = MAP_HANDLER(sh2_write16_dram);
+  msh2_write32_map[0x04/2].addr = msh2_write32_map[0x24/2].addr = MAP_HANDLER(sh2_write32_dram);
 
   // CS3 - SDRAM
   msh2_read8_map[0x06/2].addr   = msh2_read8_map[0x26/2].addr   =
   msh2_read16_map[0x06/2].addr  = msh2_read16_map[0x26/2].addr  =
   msh2_read32_map[0x06/2].addr  = msh2_read32_map[0x26/2].addr  = MAP_MEMORY(Pico32xMem->sdram);
-  msh2_write8_map[0x06/2]       = sh2_write8_sdram;
-  msh2_write8_map[0x26/2]       = sh2_write8_sdram_wt;
+  msh2_write8_map[0x06/2].addr  = MAP_HANDLER(sh2_write8_sdram);
+  msh2_write8_map[0x26/2].addr  = MAP_HANDLER(sh2_write8_sdram_wt);
 
-  msh2_write16_map[0x06/2]      = msh2_write16_map[0x26/2]      = sh2_write16_sdram;
-  msh2_write32_map[0x06/2]      = msh2_write32_map[0x26/2]      = sh2_write32_sdram;
+  msh2_write16_map[0x06/2].addr = msh2_write16_map[0x26/2].addr = MAP_HANDLER(sh2_write16_sdram);
+  msh2_write32_map[0x06/2].addr = msh2_write32_map[0x26/2].addr = MAP_HANDLER(sh2_write32_sdram);
   msh2_read8_map[0x06/2].mask   = msh2_read8_map[0x26/2].mask   = 0x03ffff;
   msh2_read16_map[0x06/2].mask  = msh2_read16_map[0x26/2].mask  = 0x03fffe;
   msh2_read32_map[0x06/2].mask  = msh2_read32_map[0x26/2].mask  = 0x03fffc;
@@ -2835,16 +2827,48 @@ void PicoMemSetup32x(void)
   msh2_read8_map[0xc0/2].mask  = 0x0fff;
   msh2_read16_map[0xc0/2].mask = 0x0ffe;
   msh2_read32_map[0xc0/2].mask = 0x0ffc;
-  msh2_write8_map[0xc0/2]      = sh2_write8_da;
-  msh2_write16_map[0xc0/2]     = sh2_write16_da;
-  msh2_write32_map[0xc0/2]     = sh2_write32_da;
+  msh2_write8_map[0xc0/2].addr  = MAP_HANDLER(sh2_write8_da);
+  msh2_write16_map[0xc0/2].addr = MAP_HANDLER(sh2_write16_da);
+  msh2_write32_map[0xc0/2].addr = MAP_HANDLER(sh2_write32_da);
   // SH2 IO
   msh2_read8_map[0xff/2].addr  = MAP_HANDLER(sh2_peripheral_read8);
   msh2_read16_map[0xff/2].addr = MAP_HANDLER(sh2_peripheral_read16);
   msh2_read32_map[0xff/2].addr = MAP_HANDLER(sh2_peripheral_read32);
-  msh2_write8_map[0xff/2]      = sh2_peripheral_write8;
-  msh2_write16_map[0xff/2]     = sh2_peripheral_write16;
-  msh2_write32_map[0xff/2]     = sh2_peripheral_write32;
+  msh2_write8_map[0xff/2].addr  = MAP_HANDLER(sh2_peripheral_write8);
+  msh2_write16_map[0xff/2].addr = MAP_HANDLER(sh2_peripheral_write16);
+  msh2_write32_map[0xff/2].addr = MAP_HANDLER(sh2_peripheral_write32);
+
+  // Reads: bill the bus wait from the map entry. The 32 bit cs0 case keeps its
+  // second half in sh2_read32_cs0().
+  sh2_map_set_wait(msh2_read8_map, msh2_read16_map, msh2_read32_map, 0x00/2,
+    P32X_BUS_BURN(P32X_CS0_CLOCKS), P32X_BUS_BURN(P32X_CS0_CLOCKS),
+    P32X_BUS_BURN(P32X_CS0_CLOCKS));
+  sh2_map_set_wait(msh2_read8_map, msh2_read16_map, msh2_read32_map, 0x20/2,
+    P32X_BUS_BURN(P32X_CS0_CLOCKS), P32X_BUS_BURN(P32X_CS0_CLOCKS),
+    P32X_BUS_BURN(P32X_CS0_CLOCKS));
+
+  // Writes: the same encoding as the read maps. The vdp and palette cost on top
+  // of the cs0 base is added by their handlers, the map granularity cannot
+  // separate them. The second half of a 32 bit cs0 write is billed by
+  // sh2_write32_cs0().
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x00/2,
+    P32X_BUS_BURN(P32X_CS0_CLOCKS), P32X_BUS_BURN(P32X_CS0_CLOCKS),
+    P32X_BUS_BURN(P32X_CS0_CLOCKS));
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x20/2,
+    P32X_BUS_BURN(P32X_CS0_CLOCKS), P32X_BUS_BURN(P32X_CS0_CLOCKS),
+    P32X_BUS_BURN(P32X_CS0_CLOCKS));
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x04/2,
+    P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS), P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS),
+    P32X_BUS_BURN(P32X_DRAM_WR32_CLOCKS));
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x24/2,
+    P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS), P32X_BUS_BURN(P32X_DRAM_WR_CLOCKS),
+    P32X_BUS_BURN(P32X_DRAM_WR32_CLOCKS));
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x06/2,
+    P32X_BUS_BURN(P32X_SDRAM_WR_CLOCKS), P32X_BUS_BURN(P32X_SDRAM_WR_CLOCKS),
+    P32X_BUS_BURN(2 * P32X_SDRAM_WR_CLOCKS));
+  sh2_map_set_wait(msh2_write8_map, msh2_write16_map, msh2_write32_map, 0x26/2,
+    P32X_BUS_BURN(P32X_SDRAM_WR_CLOCKS), P32X_BUS_BURN(P32X_SDRAM_WR_CLOCKS),
+    P32X_BUS_BURN(2 * P32X_SDRAM_WR_CLOCKS));
 
   memcpy(ssh2_read8_map,   msh2_read8_map,   sizeof(msh2_read8_map));
   memcpy(ssh2_read16_map,  msh2_read16_map,  sizeof(msh2_read16_map));
@@ -2866,12 +2890,12 @@ void PicoMemSetup32x(void)
   msh2.read8_map   = msh2_read8_map;  ssh2.read8_map   = ssh2_read8_map;
   msh2.read16_map  = msh2_read16_map; ssh2.read16_map  = ssh2_read16_map;
   msh2.read32_map  = msh2_read32_map; ssh2.read32_map  = ssh2_read32_map;
-  msh2.write8_tab  = (const void **)(void *)msh2_write8_map;
-  msh2.write16_tab = (const void **)(void *)msh2_write16_map;
-  msh2.write32_tab = (const void **)(void *)msh2_write32_map;
-  ssh2.write8_tab  = (const void **)(void *)ssh2_write8_map;
-  ssh2.write16_tab = (const void **)(void *)ssh2_write16_map;
-  ssh2.write32_tab = (const void **)(void *)ssh2_write32_map;
+  msh2.write8_tab  = msh2_write8_map;
+  msh2.write16_tab = msh2_write16_map;
+  msh2.write32_tab = msh2_write32_map;
+  ssh2.write8_tab  = ssh2_write8_map;
+  ssh2.write16_tab = ssh2_write16_map;
+  ssh2.write32_tab = ssh2_write32_map;
 
   // rebuild the maps with this mode's wait cycles
   sh2_map_ccr[0] = sh2_map_ccr[1] = -1;
