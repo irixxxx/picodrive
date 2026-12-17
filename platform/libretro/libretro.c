@@ -2552,10 +2552,16 @@ void retro_run(void)
          pico_pen_x = PicoIn.mouse[0];
          pico_pen_y = PicoIn.mouse[1];
 
-         if (btn_l) PicoIn.pad[pad] |= 1 << GBTN_B;
-         if (btn_r) PicoIn.pad[pad] |= 1 << GBTN_C;
-         if (btn_m) PicoIn.pad[pad] |= 1 << GBTN_START;
-         if (btn_4) PicoIn.pad[pad] |= 1 << GBTN_A;
+         if (PicoIn.AHW & PAHW_PICO) {
+            // pen button is C, red button is B (right is pen up/down, below)
+            if (btn_l) PicoIn.pad[pad] |= 1 << GBTN_C;
+            if (btn_m) PicoIn.pad[pad] |= 1 << GBTN_B;
+         } else {
+            if (btn_l) PicoIn.pad[pad] |= 1 << GBTN_B;
+            if (btn_r) PicoIn.pad[pad] |= 1 << GBTN_C;
+            if (btn_m) PicoIn.pad[pad] |= 1 << GBTN_START;
+            if (btn_4) PicoIn.pad[pad] |= 1 << GBTN_A;
+         }
       }
       else if (port_type[pad] == PICO_INPUT_LIGHT_GUN || port_type[pad] == PICO_INPUT_JUSTIFIER)
       {
@@ -2608,6 +2614,8 @@ void retro_run(void)
       uint16_t new_ev = ev & ~pico_events;
       pico_events = ev;
       run_events_pico(new_ev);
+      // the pen's buttons may come from the mouse port; the Pico reads port 0 only
+      PicoIn.pad[0] |= PicoIn.pad[1];
 
       // copy clipped values back for next mouse handler run
       PicoIn.mouse[0] = pico_pen_x;
