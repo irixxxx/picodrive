@@ -2683,6 +2683,16 @@ void retro_run(void)
          frameskip_counter++;
    }
 
+   /* Don't render frames the frontend won't show, e.g. the hidden frames
+    * of run-ahead. Plain Mega Drive only: the 8-bit VDPs set the sprite
+    * overflow and collision flags while rendering */
+   if (!PicoIn.skipFrame && !PicoIn.AHW) {
+      int av;
+      if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) &&
+            !(av & RETRO_AV_ENABLE_VIDEO))
+         PicoIn.skipFrame = 1;
+   }
+
    /* If frameskip settings have changed, update
     * frontend audio latency */
    if (update_audio_latency) {
