@@ -200,6 +200,8 @@ static int PicoFrameHints(void)
 #endif
     Pico.est.rendstatus &= ~PDRAW_SYNC_NEEDED;
   }
+  else if (PicoIn.skipFrame)
+    PicoVideoSync(-1); // drop the display switches of the rest of the frame
 #ifdef PICO_32X
   p32x_render_frame();
 #endif
