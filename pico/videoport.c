@@ -923,6 +923,15 @@ void PicoVideoSync(int skip)
     }
     if (Pico.est.DrawScanline <= last)
       PicoSyncVideo(last, 0, 0);
+  } else if (PicoIn.skipFrame) {
+    // not rendering: drop the display switches up to here, or the next
+    // rendered frame would apply them to its own line of that number
+    if (last >= lines)
+      last = lines-1;
+    if (linedisabled <= last)
+      linedisabled = -1;
+    if (lineenabled <= last)
+      lineenabled = -1;
   }
   if (skip >= 0)
     Pico.est.rendstatus |= PDRAW_SYNC_NEEDED;
