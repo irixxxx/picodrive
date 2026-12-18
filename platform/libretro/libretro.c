@@ -173,6 +173,7 @@ static uint16_t pico_events;
 int pico_inp_mode;
 int pico_pen_x = 320/2, pico_pen_y = 240/2;
 static int pico_page;
+static int pico_pen_pointer;
 static int pico_w, pico_h;
 static char pico_overlay_path[PATH_MAX];
 static unsigned short *pico_overlay;
@@ -736,6 +737,8 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
 
    if (port == 0)
       has_4_pads = (device == RETRO_DEVICE_MD_TEAM || device == RETRO_DEVICE_MD_4WAY);
+   if (port == 1)
+      pico_pen_pointer = (device == RETRO_DEVICE_POINTER);
 
    switch (device)
    {
@@ -744,6 +747,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
       break;
    case RETRO_DEVICE_MOUSE:
    case RETRO_DEVICE_MD_MOUSE:
+   case RETRO_DEVICE_POINTER:
       PicoSetInputDevice(port, PICO_INPUT_MOUSE);
       break;
    case RETRO_DEVICE_LIGHTGUN:
@@ -1520,6 +1524,7 @@ bool retro_load_game(const struct retro_game_info *info)
    };
    static const struct retro_controller_description controller_descriptions_pico_pen[] = {
       { "Mouse / Pen", RETRO_DEVICE_MOUSE },
+      { "Pointer / Pen", RETRO_DEVICE_POINTER },
    };
 
    static const struct retro_controller_info controller_info_pico[] = {
@@ -1671,6 +1676,8 @@ bool retro_load_game(const struct retro_game_info *info)
       { 1, RETRO_DEVICE_MOUSE,  0, RETRO_DEVICE_ID_MOUSE_LEFT,   "Pen Button" },
       { 1, RETRO_DEVICE_MOUSE,  0, RETRO_DEVICE_ID_MOUSE_RIGHT,  "Pen State (Up/Down)" },
       { 1, RETRO_DEVICE_MOUSE,  0, RETRO_DEVICE_ID_MOUSE_MIDDLE, "Red Button" },
+      { 1, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED, "Pen on Pad" },
+      { 1, RETRO_DEVICE_POINTER, 1, RETRO_DEVICE_ID_POINTER_PRESSED, "Pen on Storyware" },
 
       { 0 },
    };
@@ -2412,6 +2419,30 @@ void emu_pico_overlay(u16 *pd, int w, int h, int pitch)
 	}
 }
 
+/* Pico pen from an absolute pointer on port 1 ("Pointer / Pen"):
+ *   pointer 0 pressed - pen over the drawing pad (y 0x1fc-0x2f7)
+ *   pointer 1 pressed - pen over the storyware (y 0x2f8-0x3f3), takes precedence
+ *   neither pressed   - pen out of range (bit 15 set, as "Pen Up")
+ *   x 0x03c-0x17c on either; mouse buttons as for "Mouse / Pen".
+ * Written after the pad modes, so the pointer decides where the pen is. */
+static void pico_pen_from_pointer(void)
+{
+   int book = input_state_cb(1, RETRO_DEVICE_POINTER, 1, RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
+   int over = book || input_state_cb(1, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
+   int idx = book ? 1 : 0;
+   int px = input_state_cb(1, RETRO_DEVICE_POINTER, idx, RETRO_DEVICE_ID_POINTER_X);
+   int py = input_state_cb(1, RETRO_DEVICE_POINTER, idx, RETRO_DEVICE_ID_POINTER_Y);
+
+   pico_pen_x = ((px + 0x7fff) * (0x17c - 0x03c)) / 0xfffe;
+   pico_pen_y = ((py + 0x7fff) * (0x2f7 - 0x1fc)) / 0xfffe;
+   PicoPicohw.pen_pos[0] = 0x03c + pico_pen_x;
+   PicoPicohw.pen_pos[1] = (book ? 0x2f8 : 0x1fc) + pico_pen_y;
+   if (!over) {
+      PicoPicohw.pen_pos[0] |= 0x8000;
+      PicoPicohw.pen_pos[1] |= 0x8000;
+   }
+}
+
 void run_events_pico(unsigned int events)
 {
     int lim_x;
@@ -2545,17 +2576,25 @@ void retro_run(void)
          int16_t btn_m = input_state_cb(pad, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE);
          int16_t btn_4 = input_state_cb(pad, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_BUTTON_4);
 
-         mouse_pos[0] += dx;
-         mouse_pos[1] += dy;
-         PicoIn.mouse[0] = mouse_pos[0] * mouse_speed / 10;
-         PicoIn.mouse[1] = mouse_pos[1] * mouse_speed / 10;
-         pico_pen_x = PicoIn.mouse[0];
-         pico_pen_y = PicoIn.mouse[1];
+         if (!(pad == 1 && pico_pen_pointer)) {
+            mouse_pos[0] += dx;
+            mouse_pos[1] += dy;
+            PicoIn.mouse[0] = mouse_pos[0] * mouse_speed / 10;
+            PicoIn.mouse[1] = mouse_pos[1] * mouse_speed / 10;
+            pico_pen_x = PicoIn.mouse[0];
+            pico_pen_y = PicoIn.mouse[1];
+         }
 
-         if (btn_l) PicoIn.pad[pad] |= 1 << GBTN_B;
-         if (btn_r) PicoIn.pad[pad] |= 1 << GBTN_C;
-         if (btn_m) PicoIn.pad[pad] |= 1 << GBTN_START;
-         if (btn_4) PicoIn.pad[pad] |= 1 << GBTN_A;
+         if (PicoIn.AHW & PAHW_PICO) {
+            // pen button is C, red button is B (right is pen up/down, below)
+            if (btn_l) PicoIn.pad[pad] |= 1 << GBTN_C;
+            if (btn_m) PicoIn.pad[pad] |= 1 << GBTN_B;
+         } else {
+            if (btn_l) PicoIn.pad[pad] |= 1 << GBTN_B;
+            if (btn_r) PicoIn.pad[pad] |= 1 << GBTN_C;
+            if (btn_m) PicoIn.pad[pad] |= 1 << GBTN_START;
+            if (btn_4) PicoIn.pad[pad] |= 1 << GBTN_A;
+         }
       }
       else if (port_type[pad] == PICO_INPUT_LIGHT_GUN || port_type[pad] == PICO_INPUT_JUSTIFIER)
       {
@@ -2594,7 +2633,7 @@ void retro_run(void)
 
       static int prev_rclick = 0;
       int rclick = input_state_cb(1, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT);
-      if (rclick && !prev_rclick) {
+      if (rclick && !prev_rclick && !pico_pen_pointer) {
           PicoPicohw.pen_pos[0] ^= 0x8000;
           PicoPicohw.pen_pos[1] ^= 0x8000;
           emu_status_msg("Pen %s", PicoPicohw.pen_pos[0] & 0x8000 ? "Up" : "Down");
@@ -2608,6 +2647,10 @@ void retro_run(void)
       uint16_t new_ev = ev & ~pico_events;
       pico_events = ev;
       run_events_pico(new_ev);
+      if (pico_pen_pointer)
+         pico_pen_from_pointer();
+      // the pen's buttons may come from the mouse port; the Pico reads port 0 only
+      PicoIn.pad[0] |= PicoIn.pad[1];
 
       // copy clipped values back for next mouse handler run
       PicoIn.mouse[0] = pico_pen_x;
