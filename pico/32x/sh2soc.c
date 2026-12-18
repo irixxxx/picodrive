@@ -177,8 +177,12 @@ static void dmac_trigger(SH2 *sh2, struct dma_chan *chan)
   // we do multiple of 4 words to avoid messing up alignment
   if ((chan->sar & ~0x20000000) == 0x00004012) {
     if (Pico32x.dmac0_fifo_ptr && (Pico32x.dmac0_fifo_ptr & 3) == 0) {
-      elprintf(EL_32XP, "68k -> sh2 DMA");
-      p32x_dreq0_trigger();
+      // DREQ0 serves both DMACs, sync peer before its DMA can raise an irq
+      p32x_sync_other_sh2(sh2, sh2_cycles_done_m68k(sh2));
+      if (Pico32x.dmac0_fifo_ptr && (Pico32x.dmac0_fifo_ptr & 3) == 0) {
+        elprintf(EL_32XP, "68k -> sh2 DMA");
+        p32x_dreq0_trigger();
+      }
     }
     return;
   }
@@ -377,6 +381,10 @@ static void sci_trigger(SH2 *sh2, u8 *r)
     return;
 
   oregs = (u8 *)sh2->other_sh2->peri_regs;
+
+  // sync peer before updating its SCI RX state or queueing its irq; its
+  // receiver enable can change during the sync
+  p32x_sync_other_sh2(sh2, sh2_cycles_done_m68k(sh2));
   if (!(PREG8(oregs, 2) & 0x10))
     return; // receiver not enabled
 
