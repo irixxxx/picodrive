@@ -33,35 +33,46 @@ static int REGPARM(2) sh2_irq_cb(SH2 *sh2, int level)
   }
 }
 
-// MUST specify active_sh2 when called from sh2 memhandlers
+static int sh2_irl_level(int irqs)
+{
+  // find top bit = highest irq number (0 <= irl <= 14/2) by binary search
+  int lvl = 0;
+  if (irqs >= 0x10)     lvl += 8, irqs >>= 4;
+  if (irqs >= 0x04)     lvl += 4, irqs >>= 2;
+  if (irqs >= 0x02)     lvl += 2, irqs >>= 1;
+  return lvl;
+}
+
+// MUST specify active_sh2 when called from sh2 memhandlers, so the peer can
+// catch up before the irq is delivered. Callers with NULL must already be in
+// sync.
 void p32x_update_irls(SH2 *active_sh2, unsigned int m68k_cycles)
 {
-  int irqs, mlvl = 0, slvl = 0;
+  int mlvl, slvl;
   int mrun, srun;
 
   if ((Pico32x.regs[0] & (P32XS_nRES|P32XS_ADEN)) != (P32XS_nRES|P32XS_ADEN))
     return;
 
   if (active_sh2 != NULL) {
-    // publish the live SR for the irq dispatch below: the DRC owns the pinned
-    // register, so the context copy need not hold the I mask the SH2 runs with
+    SH2 *osh2 = active_sh2->other_sh2;
+    int lvl, level;
+
+    // publish the live SR: the DRC pins it, the context copy may be stale
     active_sh2->sr = SH2_SR_CUR(active_sh2);
     m68k_cycles = sh2_cycles_done_m68k(active_sh2);
+
+    // advance the peer only when its IRL changes or it can take the irq
+    // synchronously; a running peer still needs this to break recursion
+    lvl = sh2_irl_level(Pico32x.sh2irqi[osh2->is_slave]);
+    level = lvl > osh2->pending_int_irq ? lvl : osh2->pending_int_irq;
+    if ((osh2->state & SH2_STATE_RUN) || lvl != osh2->pending_irl ||
+        level > ((osh2->sr >> 4) & 0x0f))
+      p32x_sync_other_sh2(active_sh2, m68k_cycles);
   }
 
-  // find top bit = highest irq number (0 <= irl <= 14/2) by binary search
-
-  // msh2
-  irqs = Pico32x.sh2irqi[0];
-  if (irqs >= 0x10)     mlvl += 8, irqs >>= 4;
-  if (irqs >= 0x04)     mlvl += 4, irqs >>= 2;
-  if (irqs >= 0x02)     mlvl += 2, irqs >>= 1;
-
-  // ssh2
-  irqs = Pico32x.sh2irqi[1];
-  if (irqs >= 0x10)     slvl += 8, irqs >>= 4;
-  if (irqs >= 0x04)     slvl += 4, irqs >>= 2;
-  if (irqs >= 0x02)     slvl += 2, irqs >>= 1;
+  mlvl = sh2_irl_level(Pico32x.sh2irqi[0]);
+  slvl = sh2_irl_level(Pico32x.sh2irqi[1]);
 
   mrun = sh2_irl_irq(&msh2, mlvl, msh2.state & SH2_STATE_RUN);
   if (mrun) {
@@ -83,6 +94,7 @@ void p32x_update_irls(SH2 *active_sh2, unsigned int m68k_cycles)
 // the mask register is inconsistent, CMD is supposed to be a mask,
 // while others are actually irq trigger enables?
 // TODO: test on hw..
+// pass the active sh2 so the peer is synchronized before taking the irq
 void p32x_trigger_irq(SH2 *sh2, unsigned int m68k_cycles, unsigned int mask)
 {
   Pico32x.sh2irqi[0] |= mask & P32XI_VRES;
@@ -509,8 +521,8 @@ static void run_sh2(SH2 *sh2, unsigned int m68k_cycles)
     sh2->m68krcycles_done, done);
 }
 
-// sync other sh2 to this one
-// note: recursive call
+// advance the other sh2 to m68k_target; recursive call, a running peer ends
+// this sh2's slice, an idle peer is just stamped
 void p32x_sync_other_sh2(SH2 *sh2, unsigned int m68k_target)
 {
   SH2 *osh2 = sh2->other_sh2;
@@ -548,7 +560,7 @@ void p32x_sync_other_sh2(SH2 *sh2, unsigned int m68k_target)
 }
 
 #define STEP_LS 24
-#define STEP_N 164 // NFL, Xmen; TODO at least a scanline (489) for good perf?
+#define STEP_N 178 // NFL text flicker >207, Xmen >178; TODO at least a scanline (489) for good perf?
 
 #define sync_sh2s_normal p32x_sync_sh2s
 //#define sync_sh2s_lockstep p32x_sync_sh2s

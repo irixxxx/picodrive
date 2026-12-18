@@ -52,13 +52,30 @@ void p32x_pwm_ctl_changed(void)
 
 static void do_pwm_irq(SH2 *sh2, unsigned int m68k_cycles)
 {
-  p32x_trigger_irq(NULL, m68k_cycles, P32XI_PWM);
+  // pass active sh2 so the peer is synced before the irq; scheduled events
+  // arrive with sh2 == NULL at a synchronized time
+  p32x_trigger_irq(sh2, m68k_cycles, P32XI_PWM);
 
   if (Pico32x.regs[0x30 / 2] & P32XP_RTP) {
     p32x_event_schedule(m68k_cycles, P32X_EVENT_PWM, pwm.cycles / 3 + 1);
     // note: might recurse
     p32x_dreq1_trigger();
   }
+}
+
+static void p32x_pwm_sync_68k(SH2 *sh2, unsigned int m68k_cycles)
+{
+  int cycles_diff;
+
+  // 68k-side accesses and mixing can raise PWM/DREQ1 irqs with no active sh2,
+  // so catch both sh2s up before consume_fifo() reaches an irq reload point
+  if (sh2 != NULL || pwm.cycles == 0 || pwm.doing_fifo)
+    return;
+
+  cycles_diff = (m68k_cycles * 3) - Pico32x.pwm_cycle_p;
+  if (cycles_diff >= pwm.cycles &&
+      Pico32x.pwm_irq_cnt <= cycles_diff / pwm.cycles)
+    p32x_sync_sh2s(m68k_cycles);
 }
 
 static int convert_sample(unsigned int v)
@@ -178,6 +195,7 @@ unsigned int p32x_pwm_read16(u32 a, SH2 *sh2, unsigned int m68k_cycles)
 {
   unsigned int d = 0;
 
+  p32x_pwm_sync_68k(sh2, m68k_cycles);
   consume_fifo(sh2, m68k_cycles);
 
   a &= 0x0e;
@@ -216,6 +234,7 @@ void p32x_pwm_write16(u32 a, unsigned int d, SH2 *sh2, unsigned int m68k_cycles)
   elprintf(EL_PWM, "pwm: %u: w16 %02x %04x (p %d %d)",
     m68k_cycles, a & 0x0e, d, Pico32x.pwm_p[0], Pico32x.pwm_p[1]);
 
+  p32x_pwm_sync_68k(sh2, m68k_cycles);
   consume_fifo(sh2, m68k_cycles);
 
   a &= 0x0e;
@@ -275,8 +294,10 @@ void p32x_pwm_update(s32 *buf32, int length, int stereo)
   int step;
   int p = 0;
   int xmd;
+  unsigned int cycles = SekCyclesDone();
 
-  consume_fifo(NULL, SekCyclesDone());
+  p32x_pwm_sync_68k(NULL, cycles);
+  consume_fifo(NULL, cycles);
 
   xmd = Pico32x.regs[0x30 / 2] & 0x0f;
   if (xmd == 0x00 || xmd == 0x0f)
