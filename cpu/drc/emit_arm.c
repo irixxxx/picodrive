@@ -25,7 +25,7 @@
 // XXX: tcache_ptr type for SVP and SH2 compilers differs..
 #define EMIT_PTR(ptr, x) \
 	do { \
-		*(u32 *)ptr = x; \
+		*(u32 *)emith_code_rw(ptr) = x; \
 		ptr = (void *)((u8 *)ptr + sizeof(u32)); \
 	} while (0)
 
@@ -636,9 +636,9 @@ static void emith_pool_commit(int jumpover)
 		exit(1);
 	}
 	// copy pool and adjust addresses in insns accessing the pool
-	memcpy(pool, literal_pool, sz);
+	memcpy(emith_code_rw(pool), literal_pool, sz);
 	for (i = 0; i < literal_iindex; i++) {
-		*literal_insn[i] += (u8 *)pool - ((u8 *)literal_insn[i] + 8);
+		*(u32 *)emith_code_rw(literal_insn[i]) += (u8 *)pool - ((u8 *)literal_insn[i] + 8);
 	}
 	// count pool constants as insns for statistics
 	for (i = 0; i < literal_pindex; i++)
@@ -1153,7 +1153,7 @@ static int insn_cond = A_COND_AL;
 #define emith_jump_patch(ptr, target, pos) do { \
 	u32 *ptr_ = (u32 *)ptr; \
 	u32 val_ = (u32 *)(target) - ptr_ - 2; \
-	*ptr_ = (*ptr_ & 0xff000000) | (val_ & 0x00ffffff); \
+	*(u32 *)emith_code_rw(ptr_) = (*(u32 *)emith_code_rw(ptr_) & 0xff000000) | (val_ & 0x00ffffff); \
 	if ((void *)(pos) != NULL) *(u8 **)(pos) = (u8 *)ptr; \
 } while (0)
 #define emith_jump_patch_inrange(ptr, target) !0

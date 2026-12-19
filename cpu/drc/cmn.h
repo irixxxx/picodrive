@@ -1,7 +1,17 @@
 
+#include <stddef.h>
+
 #define DRC_TCACHE_SIZE         (4*1024*1024)
 
 extern u8 *tcache;
+
+// Where the code at ptr is written. A host may map the translation cache
+// twice and have it written through a mapping other than the one it runs
+// from: drc_tcache_wofs bytes away (0 elsewhere). A W^X host can set it in
+// plat_drc_jit_protect(). The emitters write code through it, and read code
+// not yet run through it too where that view may lag (arm64).
+extern ptrdiff_t drc_tcache_wofs;
+#define emith_code_rw(ptr)	((void *)((u8 *)(ptr) + drc_tcache_wofs))
 
 void drc_cmn_init(void);
 void drc_cmn_cleanup(void);

@@ -18,6 +18,7 @@
 #endif
 u8 ALIGNED(PICO_PAGE_ALIGN) tcache_default[DRC_TCACHE_SIZE];
 u8 *tcache;
+ptrdiff_t drc_tcache_wofs;
 
 void drc_cmn_init(void)
 {
@@ -44,8 +45,8 @@ void drc_cmn_init(void)
       int (*testfunc)(void) = (void *)tcache;
 
       elprintf(EL_STATUS, "testing if we can run recompiled code..");
-      *test_out++ = 0xe3a000dd; // mov r0, 0xdd
-      *test_out++ = 0xe12fff1e; // bx lr
+      *(int *)emith_code_rw(test_out++) = 0xe3a000dd; // mov r0, 0xdd
+      *(int *)emith_code_rw(test_out++) = 0xe12fff1e; // bx lr
       cache_flush_d_inval_i(tcache, test_out);
 
       // we'll usually crash on broken platforms or bad ports,
