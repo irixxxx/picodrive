@@ -1018,6 +1018,7 @@ extern int (*PicoDmaHook)(u32 source, int len, unsigned short **base, u32 *mask)
 void PicoVideoFIFOSync(int cycles);
 int PicoVideoFIFOHint(void);
 void PicoVideoFIFOMode(int active, int h40);
+void PicoVideoFrameStart(void);
 int PicoVideoFIFOWrite(int count, int byte_p, unsigned sr_mask, unsigned sr_flags);
 void PicoVideoInit(void);
 void PicoVideoReset(void);

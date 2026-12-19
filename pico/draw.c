@@ -1795,6 +1795,8 @@ PICO_INTERNAL void PicoFrameStart(void)
     blockcpy(est->SonicPal, PicoMem.cram, 0x40*2);
   }
   est->SonicPalCount = 0;
+
+  PicoVideoFrameStart();
 }
 
 static void DrawBlankedLine(int line, int offs, int sh, int bgc)
