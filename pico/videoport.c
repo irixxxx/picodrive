@@ -149,11 +149,11 @@ void PicoVideoInit(void)
 }
 
 
-static int linedisabled;    // display disabled on this line
-static int lineenabled;     // display enabled on this line
-static int lineoffset;      // offset at which dis/enable took place
+static int linedisabled = -1; // display disabled on this line
+static int lineenabled = -1;  // display enabled on this line
+static int lineoffset;        // offset at which dis/enable took place
 
-u32 SATaddr, SATmask;       // VRAM addr of sprite attribute table
+u32 SATaddr, SATmask;         // VRAM addr of sprite attribute table
 
 int (*PicoDmaHook)(u32 source, int len, unsigned short **base, u32 *mask) = NULL;
 
@@ -484,6 +484,12 @@ void PicoVideoFIFOMode(int active, int h40)
   // Cyc2Sl(slcpu) wraps into the next line and yields one slot too many.
   // slcpu is the exclusive end of the line, so use the last valid cycle.
   vf->fifo_maxslot = Cyc2Sl(vf, slcpu - 1);
+}
+
+void PicoVideoFrameStart(void)
+{
+  // reset this to avoid draw artifacts in the 1st scanline
+  linedisabled = lineenabled = -1;
 }
 
 // VDP memory rd/wr
@@ -1274,6 +1280,7 @@ void PicoVideoReset(void)
 
   PicoDrawBgcDMA(NULL, 0, 0, 0, 0);
   PicoVideoFIFOMode(pv->reg[1]&0x40, pv->reg[12]&1);
+  PicoVideoFrameStart();
 }
 
 // Process triggering of the !HL pin at pixel x,y of screen
