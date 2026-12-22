@@ -143,6 +143,8 @@ void bgr_to_uyvy_init(void)
 	}
 }
 
+// w must be a multiple of 4: the loop converts whole 4-pixel groups, and
+// anything left over is dropped and breaks the row-advance math
 void rgb565_to_uyvy(void *d, const void *s, int w, int h, int pitch, int dpitch, int x2)
 {
 	uint32_t *dst = d;
@@ -243,6 +245,9 @@ static void resize_buffers(void)
 
 static void set_resize_pending(int w, int h)
 {
+	// keep windowed sizes 4-pixel aligned: rgb565_to_uyvy() converts whole
+	// 4-pixel groups, and an even width makes the 16bpp SDL surface
+	// pitch/2 (ppitch) match the width so menu drawing strides agree
 	w &= ~3;
 	h &= ~3;
 
@@ -279,8 +284,8 @@ static int apply_resize(int force)
 	if (ret < 0 || plat_sdl_screen == NULL)
 		return 0; // keep pending, but keep drawing at the old size
 
-	g_menuscreen_w = plat_sdl_screen->w;
-	g_menuscreen_h = plat_sdl_screen->h;
+	// use the mode the backend actually set, not the SDL surface fields
+	plat_sdl_get_window_size(&g_menuscreen_w, &g_menuscreen_h);
 	resize_buffers();
 
 	// GL context was recreated; its back buffer is undefined
@@ -295,6 +300,8 @@ static int apply_resize(int force)
 
 void plat_video_set_size(int w, int h)
 {
+	int win_w, win_h;
+
 	if (area.w != w || area.h != h) {
 		area = (struct area) { w, h };
 		// the GL surface may have been recreated, so clear it again
@@ -309,6 +316,7 @@ void plat_video_set_size(int w, int h)
 			}
 			plat_sdl_gl_scaling(currentConfig.filter);
 		}
+		plat_sdl_get_window_size(&win_w, &win_h);
 		if (plat_sdl_overlay || plat_sdl_gl_active) {
 			// use shadow buffer for overlays
 			g_screen_width = area.w;
@@ -318,8 +326,8 @@ void plat_video_set_size(int w, int h)
 		}
 		else if ((currentConfig.EmuOpt & EOPT_WIDESCREEN) ||
 			 (plat_sdl_is_windowed() &&
-			  (plat_sdl_screen->w >= 320*2 || plat_sdl_screen->h >= 240*2 ||
-			   plat_sdl_screen->w < 320 || plat_sdl_screen->h < 240))) {
+			  (win_w >= 320*2 || win_h >= 240*2 ||
+			   win_w < 320 || win_h < 240))) {
 			// shadow buffer, scaled to the window or the widescreen rect
 			g_screen_width = 320;
 			g_screen_height = 240;
@@ -328,8 +336,8 @@ void plat_video_set_size(int w, int h)
 		}
 		else {
 			// unscaled SDL window buffer can be used directly
-			g_screen_width = plat_sdl_screen->w;
-			g_screen_height = plat_sdl_screen->h;
+			g_screen_width = win_w;
+			g_screen_height = win_h;
 			g_screen_ppitch = plat_sdl_screen->pitch/2;
 			g_screen_ptr = plat_sdl_screen->pixels;
 		}
@@ -348,11 +356,16 @@ void plat_video_set_shadow(int w, int h)
 void plat_video_flip(void)
 {
 	SDL_Rect r;
+	int win_w, win_h;
+
+	if (plat_sdl_screen == NULL)
+		return;
+	plat_sdl_get_window_size(&win_w, &win_h);
 
 	if (plat_sdl_overlay != NULL) {
 		int w = g_screen_width, h = g_screen_height;
 
-		get_aspect_rect(&r, plat_sdl_screen->w, plat_sdl_screen->h);
+		get_aspect_rect(&r, win_w, win_h);
 		// the image doesn't cover the bars, so drain the old contents
 		// of all buffers before showing a new frame
 		if (clear_buf_cnt) {
@@ -373,7 +386,6 @@ void plat_video_flip(void)
 	else if (plat_sdl_gl_active) {
 		// The vertices only depend on the window size and widescreen setting.
 		int w = g_screen_ppitch, h = g_screen_height;
-		int win_w = plat_sdl_screen->w, win_h = plat_sdl_screen->h;
 		int ws = currentConfig.EmuOpt & EOPT_WIDESCREEN;
 
 		if (gl_need_clear || win_w != gl_win_w || win_h != gl_win_h ||
@@ -406,7 +418,7 @@ void plat_video_flip(void)
 	else {
 		int copy = g_screen_ptr != plat_sdl_screen->pixels;
 		if (copy) {
-			get_aspect_rect(&r, plat_sdl_screen->w, plat_sdl_screen->h);
+			get_aspect_rect(&r, win_w, win_h);
 			// no need to clear the bars here: the 3-frame clear_buf_cnt
 			// drain after any mode/size change keeps the surface clean
 			copy_stretch(plat_sdl_screen->pixels,
@@ -429,7 +441,7 @@ void plat_video_flip(void)
 			SDL_LockSurface(plat_sdl_screen);
 
 		if (clear_buf_cnt) {
-			memset(plat_sdl_screen->pixels, 0, plat_sdl_screen->pitch*plat_sdl_screen->h);
+			memset(plat_sdl_screen->pixels, 0, plat_sdl_screen->pitch * win_h);
 			clear_buf_cnt--;
 		}
 	}
@@ -443,7 +455,7 @@ void plat_video_flip(void)
 
 		// new surface has undefined pixels in the bars; clear them
 		memset(plat_sdl_screen->pixels, 0,
-		       plat_sdl_screen->pitch * plat_sdl_screen->h);
+		       plat_sdl_screen->pitch * win_h);
 		clear_buf_cnt = 3; // do it thrice in case of triple buffering
 	}
 
@@ -467,12 +479,17 @@ void plat_video_clear_status(void)
 void plat_video_clear_buffers(void)
 {
 	int count = g_menuscreen_w * g_menuscreen_h;
+	int win_h;
+
 	if (count < area.w * area.h) count = area.w * area.h;
 	if (count * 2 > shadow_size) count = shadow_size / 2;
 	memset(shadow_fb, 0, count * 2);
 	if (plat_sdl_overlay)
 		plat_sdl_overlay_clear();
-	memset(plat_sdl_screen->pixels, 0, plat_sdl_screen->pitch*plat_sdl_screen->h);
+	if (plat_sdl_screen == NULL)
+		return;
+	plat_sdl_get_window_size(NULL, &win_h);
+	memset(plat_sdl_screen->pixels, 0, plat_sdl_screen->pitch * win_h);
 	clear_buf_cnt = 3; // do it thrice in case of triple buffering
 }
 
@@ -522,8 +539,7 @@ void plat_video_menu_update(void)
 	if (plat_sdl_change_video_mode(g_menuscreen_w, g_menuscreen_h, 1) == 0 &&
 	    plat_sdl_screen != NULL) {
 		// w/h might change in change_video_mode, e.g. for fullscreen
-		g_menuscreen_w = plat_sdl_screen->w;
-		g_menuscreen_h = plat_sdl_screen->h;
+		plat_sdl_get_window_size(&g_menuscreen_w, &g_menuscreen_h);
 		plat_sdl_gl_scaling(currentConfig.filter);
 		resize_buffers();
 	}
@@ -533,7 +549,7 @@ void plat_video_menu_update(void)
 
 void plat_video_menu_enter(int is_rom_loaded)
 {
-	if (SDL_MUSTLOCK(plat_sdl_screen))
+	if (plat_sdl_screen != NULL && SDL_MUSTLOCK(plat_sdl_screen))
 		SDL_UnlockSurface(plat_sdl_screen);
 
 	if (apply_resize(1))
@@ -541,8 +557,7 @@ void plat_video_menu_enter(int is_rom_loaded)
 
 	if (plat_sdl_change_video_mode(g_menuscreen_w, g_menuscreen_h, 1) == 0 &&
 	    plat_sdl_screen != NULL) {
-		g_menuscreen_w = plat_sdl_screen->w;
-		g_menuscreen_h = plat_sdl_screen->h;
+		plat_sdl_get_window_size(&g_menuscreen_w, &g_menuscreen_h);
 		resize_buffers();
 	}
 }
@@ -553,7 +568,7 @@ void plat_video_menu_begin(void)
 
 	if (plat_sdl_overlay || plat_sdl_gl_active)
 		g_menuscreen_ptr = shadow_fb;
-	else {
+	else if (plat_sdl_screen != NULL) {
 		if (SDL_MUSTLOCK(plat_sdl_screen))
 			SDL_LockSurface(plat_sdl_screen);
 		g_menuscreen_ptr = plat_sdl_screen->pixels;
@@ -562,9 +577,17 @@ void plat_video_menu_begin(void)
 
 void plat_video_menu_end(void)
 {
+	int win_w, win_h;
+
+	if (plat_sdl_screen == NULL) {
+		g_menuscreen_ptr = NULL;
+		return;
+	}
+	plat_sdl_get_window_size(&win_w, &win_h);
+
 	if (plat_sdl_overlay != NULL) {
 		SDL_Rect dstrect =
-			{ 0, 0, plat_sdl_screen->w, plat_sdl_screen->h };
+			{ 0, 0, win_w, win_h };
 
 		SDL_LockYUVOverlay(plat_sdl_overlay);
 		if (g_menuscreen_w <= plat_sdl_overlay->w && g_menuscreen_h <= plat_sdl_overlay->h)
