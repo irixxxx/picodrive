@@ -1878,6 +1878,12 @@ void PicoDrawSync(int to, int off, int on)
   if (to >= rendlines)
     to = rendlines-1;
 
+  // display enabled during HBLANK limits sprite parsing for this line and the
+  // next. Parse now even if the SAT is unchanged, and again on the next frame
+  // so that the limited lines don't carry over
+  if (on)
+    est->rendstatus |= PDRAW_DIRTY_SPRITES;
+
   if (est->DrawScanline <= to &&
                 (est->rendstatus & (PDRAW_DIRTY_SPRITES|PDRAW_PARSE_SPRITES)))
     ParseSprites(to + 1, on);
