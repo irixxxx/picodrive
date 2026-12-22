@@ -148,6 +148,27 @@ jobs:
         path: PicoDrive_ps2_*.zip
 
 
+  build-3ds:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+    - name: build
+      run: |
+        git config --global --add safe.directory $PWD
+        ver=$(cut -d'"' -f2 platform/common/version.h)-$(git rev-parse --short HEAD)
+        ./configure --platform=3ds
+        make -j$(getconf _NPROCESSORS_ONLN)
+        make -C platform/3ds rel VER=$ver
+    - name: artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: 3DS
+        path: PicoDrive-3ds-*.zip
+
+
   build-dingux:
     runs-on: ubuntu-latest
     permissions:

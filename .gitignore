@@ -37,3 +37,8 @@ PicoDrive*.zip
 pico_int_offs.h
 amalgamate
 textfilter
+PicoDrive.elf
+PicoDrive.3dsx
+PicoDrive.smdh
+platform/3ds/vsh.shbin
+platform/3ds/vsh_shbin.s
