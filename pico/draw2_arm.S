@@ -914,7 +914,7 @@ DrawWindowFull:
     b       52b
 .endm
 
-@ void DrawSpriteFull(unsigned int *sprite, struct PicoEState *est)
+@ void DrawSpriteFull(u32 *sprite, struct PicoEState *est)
 
 .global DrawSpriteFull
 

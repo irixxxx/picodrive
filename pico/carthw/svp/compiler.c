@@ -1750,7 +1750,7 @@ static void *emit_block_epilogue(int cycles, int cond, int pc, int end_pc)
 void *ssp_translate_block(int pc)
 {
 	unsigned int op, op1, imm, ccount = 0;
-	unsigned int *block_start, *block_end;
+	u32 *block_start, *block_end;
 	int ret, end_cond = A_COND_AL, jump_pc = -1;
 
 	//printf("translate %04x -> %04x\n", pc<<1, (tcache_ptr-tcache)<<2);
