@@ -37,6 +37,7 @@ extern int g_screen_ppitch; // pitch in pixels
 #define EOPT_PICO_PEN     (1<<21)
 #define EOPT_MOUSE        (1<<22)
 #define EOPT_CROSSHAIR    (1<<23)
+#define EOPT_HIDE_LOG     (1<<24) // 3ds bottom screen
 
 
 enum {

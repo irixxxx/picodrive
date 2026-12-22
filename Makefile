@@ -249,6 +249,15 @@ OBJS += platform/ps2/emu.o
 OBJS += platform/ps2/in_ps2.o
 USE_FRONTEND = 1
 endif
+ifeq "$(PLATFORM)" "3ds"
+TARGET = PicoDrive.elf
+OBJS += platform/3ds/plat.o platform/3ds/emu.o platform/3ds/utils.o
+OBJS += platform/3ds/vsh_shbin.o
+OBJS += platform/libpicofe/3ds/plat.o platform/libpicofe/3ds/in_3ds.o
+LDLIBS += -lctru -lm
+USE_FRONTEND = 1
+NOT_LINUX = 1
+endif
 ifeq "$(PLATFORM)" "win32"
 CFLAGS += -DSDL_OVERLAY_2X -DSDL_BUFFER_3X -DSDL_REDRAW_EVT
 OBJS += platform/win32/plat.o
@@ -312,8 +321,12 @@ ifneq ($(findstring sdl,$(SOUND_DRIVERS)),)
 platform/libpicofe/sndout.o: CFLAGS += -DHAVE_SDL
 OBJS += platform/libpicofe/sndout_sdl.o
 endif
+ifneq ($(findstring 3ds,$(SOUND_DRIVERS)),)
+platform/libpicofe/sndout.o: CFLAGS += -DHAVE_3DS
+OBJS += platform/libpicofe/3ds/sndout_3ds.o
+endif
 
-ifeq "$(ARCH)" "arm"
+ifeq "$(ARCH)$(NOT_LINUX)" "arm"
 OBJS += platform/libpicofe/arm_linux.o
 endif
 
@@ -438,6 +451,29 @@ LIBS += -lpng -lm -lz -lpspgu -lpsppower -lpspaudio -lpsprtc -lpspaudiocodec
 EXTRA_TARGETS = EBOOT.PBP
 include $(PSPSDK)/lib/build.mak
 # TODO image generation
+endif
+
+ifeq "$(PLATFORM)" "3ds"
+TOOLS_3DS = $(DEVKITPRO)/tools/bin
+all: PicoDrive.3dsx
+
+platform/3ds/vsh.shbin: platform/3ds/vsh.v.pica
+	$(TOOLS_3DS)/picasso -o $@ $<
+
+platform/3ds/vsh_shbin.o: platform/3ds/vsh.shbin
+	$(TOOLS_3DS)/bin2s -a 4 $< > $(@:.o=.s)
+	$(CC) $(CFLAGS) -c $(@:.o=.s) -o $@
+
+PicoDrive.smdh: platform/3ds/icon.png
+	$(TOOLS_3DS)/smdhtool --create "PicoDrive" "Mega Drive/Genesis emulator" \
+		"notaz, irixxxx" $< $@
+
+PicoDrive.3dsx: $(TARGET) PicoDrive.smdh
+	$(TOOLS_3DS)/3dsxtool $< $@ --smdh=PicoDrive.smdh
+
+clean: clean_3ds
+clean_3ds:
+	$(RM) PicoDrive.3dsx PicoDrive.smdh platform/3ds/vsh.shbin platform/3ds/vsh_shbin.s
 endif
 
 pprof: platform/linux/pprof.c

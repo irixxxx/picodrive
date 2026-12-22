@@ -39,9 +39,9 @@ check_define()
 # "" means "autodetect".
 
 # TODO this is annoyingly messy. should have platform and device
-platform_list="generic osx pandora gph dingux retrofw opendingux[-gcw0] odbeta[-gcw0] miyoo rpi1 rpi2 ps2 psp win32"
+platform_list="generic osx pandora gph dingux retrofw opendingux[-gcw0] odbeta[-gcw0] miyoo rpi1 rpi2 ps2 psp 3ds win32"
 platform="generic"
-sound_driver_list="oss alsa sdl"
+sound_driver_list="oss alsa sdl 3ds"
 sound_drivers=""
 have_armv5=""
 have_armv6=""
@@ -159,6 +159,25 @@ set_platform()
     CFLAGS="$CFLAGS -D_EE -G0 -I${PS2SDK}/ee/include -I${PS2SDK}/common/include -I${PS2DEV}/gsKit/include -I${PS2SDK}/ports/include"
     LDFLAGS="$LDFLAGS -Wl,-zmax-page-size=128 -T${PS2SDK}/ee/startup/linkfile -L${PS2SDK}/ee/lib -L${PS2DEV}/gsKit/lib -L${PS2SDK}/ports/lib"
     ;;
+  3ds)
+    # devkitPro's devkitARM + libctru
+    test -n "$DEVKITPRO" || DEVKITPRO="/opt/devkitpro"
+    test -n "$DEVKITARM" || DEVKITARM="$DEVKITPRO/devkitARM"
+    test -n "$CTRULIB" || CTRULIB="$DEVKITPRO/libctru"
+    CROSS_COMPILE="${CROSS_COMPILE-$DEVKITARM/bin/arm-none-eabi-}"
+    CC="${CROSS_COMPILE}gcc"
+    CXX="${CROSS_COMPILE}g++"
+    AS="${CROSS_COMPILE}as"
+    STRIP="${CROSS_COMPILE}strip"
+    LD="${CROSS_COMPILE}gcc"
+    sound_drivers="3ds"
+    MFLAGS="-march=armv6k -mtune=mpcore -mfloat-abi=hard -mfpu=vfp -marm -mtp=soft"
+    # 3dsx relocations need plain 32 bit words (no movw/movt)
+    CFLAGS="$CFLAGS -D_3DS -DARM11 -mword-relocations"
+    CFLAGS="$CFLAGS -I$CTRULIB/include -I$DEVKITPRO/portlibs/3ds/include"
+    LDFLAGS="$LDFLAGS -specs=3dsx.specs -L$CTRULIB/lib -L$DEVKITPRO/portlibs/3ds/lib"
+    SYSLIBS="-lctru -lm"
+    ;;
   win32)
     MFLAGS=""
     ;;
@@ -261,7 +280,9 @@ arm*)
   fi
 
   # add -ldl for helix support
-  need_dl=yes
+  if [ "$platform" != "3ds" ]; then
+    need_dl=yes
+  fi
 
   # warn about common mistakes
   if [ "$platform" != "gp2x" -a "$have_armv5" != "yes" ]; then
@@ -505,6 +526,9 @@ echo "SOUND_DRIVERS = $sound_drivers" >> $config_mak
 [ "$have_gles" = "yes" ] && echo "HAVE_GLES = 1" >> $config_mak
 [ "$have_libavcodec" = "yes" ] && echo "HAVE_LIBAVCODEC = 1" >> $config_mak
 [ "$need_zlib" = "yes" ] && echo "PLATFORM_ZLIB = 1" >> $config_mak
+if [ "$platform" = "3ds" ]; then
+  echo "DEVKITPRO = $DEVKITPRO" >> $config_mak
+fi
 # we always use the internal tremor decoder for standalone
 echo "PLATFORM_TREMOR = 1" >> $config_mak
 
