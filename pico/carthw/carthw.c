@@ -88,6 +88,11 @@ static void carthw_ssf2_statef(void)
     carthw_ssf2_banks[i] = ~reg;
     carthw_ssf2_write8(0xa130f1 | (i << 1), reg);
   }
+  // The bank writes above map plain ROM over the cart RAM. Restore the
+  // RAM handlers if its window uses the default bank, as at power-on.
+  i = Pico.sv.start >> 19;
+  if (i < 8 && carthw_ssf2_banks[i] == i)
+    PicoMemSetupSram();
 }
 
 static void carthw_ssf2_unload(void)

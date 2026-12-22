@@ -1263,9 +1263,28 @@ static void PicoWrite16_vdp(u32 a, u32 d)
 static void m68k_mem_setup(void);
 #endif
 
+// on-cart (save) RAM, usually at 0x200000-..., mapped over the ROM
+void PicoMemSetupSram(void)
+{
+  int mask = (1 << M68K_MEM_SHIFT) - 1;
+  int rs, sstart;
+
+  if ((Pico.sv.flags & SRF_ENABLED) && Pico.sv.data != NULL) {
+    sstart = Pico.sv.start & ~mask;
+    rs = Pico.sv.end - sstart;
+    rs = (rs + mask) & ~mask;
+    if (sstart + rs >= 0x1000000)
+      rs = 0x1000000 - sstart;
+    cpu68k_map_set(m68k_read8_map,   sstart, sstart + rs - 1, PicoRead8_sram, 1);
+    cpu68k_map_set(m68k_read16_map,  sstart, sstart + rs - 1, PicoRead16_sram, 1);
+    cpu68k_map_set(m68k_write8_map,  sstart, sstart + rs - 1, PicoWrite8_sram, 1);
+    cpu68k_map_set(m68k_write16_map, sstart, sstart + rs - 1, PicoWrite16_sram, 1);
+  }
+}
+
 PICO_INTERNAL void PicoMemSetup(void)
 {
-  int mask, rs, sstart, a;
+  int mask, rs, a;
 
   // setup the memory map
   cpu68k_map_set(m68k_read8_map,   0x000000, 0xffffff, m68k_unmapped_read8, 1);
@@ -1283,18 +1302,8 @@ PICO_INTERNAL void PicoMemSetup(void)
     cpu68k_map_set(m68k_read16_map, 0x000000, rs - 1, Pico.rom, 0);
   }
 
-  // Common case of on-cart (save) RAM, usually at 0x200000-...
-  if ((Pico.sv.flags & SRF_ENABLED) && Pico.sv.data != NULL) {
-    sstart = Pico.sv.start & ~mask;
-    rs = Pico.sv.end - sstart;
-    rs = (rs + mask) & ~mask;
-    if (sstart + rs >= 0x1000000)
-      rs = 0x1000000 - sstart;
-    cpu68k_map_set(m68k_read8_map,   sstart, sstart + rs - 1, PicoRead8_sram, 1);
-    cpu68k_map_set(m68k_read16_map,  sstart, sstart + rs - 1, PicoRead16_sram, 1);
-    cpu68k_map_set(m68k_write8_map,  sstart, sstart + rs - 1, PicoWrite8_sram, 1);
-    cpu68k_map_set(m68k_write16_map, sstart, sstart + rs - 1, PicoWrite16_sram, 1);
-  }
+  // Common case of on-cart (save) RAM
+  PicoMemSetupSram();
 
   // Z80 region
   cpu68k_map_set(m68k_read8_map,   0xa00000, 0xa0ffff, PicoRead8_z80, 1);
