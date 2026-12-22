@@ -67,7 +67,7 @@ void p32x_update_irls(SH2 *active_sh2, unsigned int m68k_cycles)
     lvl = sh2_irl_level(Pico32x.sh2irqi[osh2->is_slave]);
     level = lvl > osh2->pending_int_irq ? lvl : osh2->pending_int_irq;
     if ((osh2->state & SH2_STATE_RUN) || lvl != osh2->pending_irl ||
-        level > ((osh2->sr >> 4) & 0x0f))
+        level > ((SH2_SR_CUR(osh2) >> 4) & 0x0f))
       p32x_sync_other_sh2(active_sh2, m68k_cycles);
   }
 

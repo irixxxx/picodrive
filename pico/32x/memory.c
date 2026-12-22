@@ -117,6 +117,12 @@ void p32x_m68k_poll_event(u32 a, u32 flags)
 
 void NOINLINE p32x_sh2_poll_detect(u32 a, SH2 *sh2, u32 flags, int maxcnt)
 {
+#ifdef DRC_SR_REG
+  // Dirty trick: cache ownership locally here since it's not going to change;
+  // makes several accesses to the SR register faster
+  SH2 *sh2_sr_owner = sh2_drc_owner;
+#define sh2_drc_owner sh2_sr_owner
+#endif
   u32 cycles_done = sh2_cycles_done_t(sh2);
   u32 cycles_diff = cycles_done - sh2->poll_cycles;
 
@@ -151,6 +157,9 @@ void NOINLINE p32x_sh2_poll_detect(u32 a, SH2 *sh2, u32 flags, int maxcnt)
   }
   sh2->poll_cycles = cycles_done;
   sh2_set_polling(sh2);
+#ifdef DRC_SR_REG
+#undef sh2_drc_owner
+#endif
 }
 
 void NOINLINE p32x_sh2_poll_event(u32 a, SH2 *sh2, u32 flags, u32 m68k_cycles)
@@ -299,7 +308,6 @@ u32 REGPARM(3) p32x_sh2_poll_memory16(u32 a, u32 d, SH2 *sh2)
   unsigned char *p = sh2->p_drcblk_ram;
   unsigned int cycles;
 
-  DRC_SAVE_SR(sh2);
   // is this a synchronisation address?
   if(p[(a & 0x3ffff) >> SH2_DRCBLK_RAM_SHIFT] & 0x80) {
     cycles = sh2_cycles_done_m68k(sh2);
@@ -310,7 +318,6 @@ u32 REGPARM(3) p32x_sh2_poll_memory16(u32 a, u32 d, SH2 *sh2)
 
   p32x_sh2_poll_detect(a, sh2, SH2_STATE_RPOLL, 7);
 
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -319,7 +326,6 @@ u32 REGPARM(3) p32x_sh2_poll_memory32(u32 a, u32 d, SH2 *sh2)
   unsigned char *p = sh2->p_drcblk_ram;
   unsigned int cycles;
 
-  DRC_SAVE_SR(sh2);
   // is this a synchronisation address?
   if(p[(a & 0x3ffff) >> SH2_DRCBLK_RAM_SHIFT] & 0x80) {
     cycles = sh2_cycles_done_m68k(sh2);
@@ -331,7 +337,6 @@ u32 REGPARM(3) p32x_sh2_poll_memory32(u32 a, u32 d, SH2 *sh2)
 
   p32x_sh2_poll_detect(a, sh2, SH2_STATE_RPOLL, 7);
 
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -1527,7 +1532,6 @@ static REGPARM(2) u32 sh2_read8_unmapped(u32 a, SH2 *sh2)
 static u32 REGPARM(2) sh2_read8_cs0(u32 a, SH2 *sh2)
 {
   u32 d = 0;
-  DRC_SAVE_SR(sh2);
 
   sh2_burn_cycles(sh2, 1*2);
 
@@ -1569,7 +1573,6 @@ out_16to8:
 out:
   elprintf_sh2(sh2, EL_32X, "r8  [%08x]       %02x @%06x",
     a, d, sh2_pc(sh2));
-  DRC_RESTORE_SR(sh2);
   return (s8)d;
 }
 
@@ -1592,7 +1595,6 @@ static u32 REGPARM(2) sh2_read16_unmapped(u32 a, SH2 *sh2)
 static u32 REGPARM(2) sh2_read16_cs0(u32 a, SH2 *sh2)
 {
   u32 d = 0;
-  DRC_SAVE_SR(sh2);
 
   sh2_burn_cycles(sh2, 1*2);
 
@@ -1625,7 +1627,6 @@ out:
   elprintf_sh2(sh2, EL_32X, "r16 [%08x]     %04x @%06x",
     a, d, sh2_pc(sh2));
 out_noprint:
-  DRC_RESTORE_SR(sh2);
   return (s16)d;
 }
 
@@ -1663,13 +1664,11 @@ static void sh2_sdram_poll(u32 a, u32 d, SH2 *sh2)
 {
   unsigned cycles;
 
-  DRC_SAVE_SR(sh2);
   cycles = sh2_cycles_done_m68k(sh2);
   sh2_poll_write(a, d, cycles, sh2);
   p32x_sh2_poll_event(a, sh2->other_sh2, SH2_STATE_RPOLL, cycles);
   if (p32x_sh2_ready(sh2->other_sh2, cycles+8))
     p32x_sync_other_sh2(sh2, cycles);
-  DRC_RESTORE_SR(sh2);
 }
 
 void NOINLINE sh2_sdram_checks(u32 a, u32 d, SH2 *sh2, u32 t)
@@ -1711,20 +1710,19 @@ static void REGPARM(3) sh2_write8_unmapped(u32 a, u32 d, SH2 *sh2)
 
 static void REGPARM(3) sh2_write8_cs0(u32 a, u32 d, SH2 *sh2)
 {
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32X, "w8  [%08x]       %02x @%06x",
     a, d & 0xff, sh2_pc(sh2));
 
   if ((a & 0x3ffc0) == 0x4000) {
     p32x_sh2reg_write8(a, d, sh2);
-    goto out;
+    return;
   }
 
   if (Pico32x.regs[0] & P32XS_FM) {
     if ((a & 0x3fff0) == 0x4100) {
       sh2->poll_cnt = 0;
       p32x_vdp_write8(a, d, sh2);
-      goto out;
+      return;
     }
 
     if ((a & 0x3fe00) == 0x4200) {
@@ -1733,13 +1731,11 @@ static void REGPARM(3) sh2_write8_cs0(u32 a, u32 d, SH2 *sh2)
         Pico32xDrawSync(sh2);
       ((u8 *)Pico32xMem->pal)[MEM_BE2(a & 0x1ff)] = d;
       Pico32x.dirty_pal = 1;
-      goto out;
+      return;
     }
   }
 
   sh2_write8_unmapped(a, d, sh2);
-out:
-  DRC_RESTORE_SR(sh2);
 }
 
 #ifdef _ASM_32X_MEMORY_C
@@ -1786,21 +1782,20 @@ static void REGPARM(3) sh2_write16_unmapped(u32 a, u32 d, SH2 *sh2)
 
 static void REGPARM(3) sh2_write16_cs0(u32 a, u32 d, SH2 *sh2)
 {
-  DRC_SAVE_SR(sh2);
   if (((EL_LOGMASK & EL_PWM) || (a & 0x30) != 0x30)) // hide PWM
     elprintf_sh2(sh2, EL_32X, "w16 [%08x]     %04x @%06x",
       a, d & 0xffff, sh2_pc(sh2));
 
   if ((a & 0x3ffc0) == 0x4000) {
     p32x_sh2reg_write16(a, d, sh2);
-    goto out;
+    return;
   }
 
   if (Pico32x.regs[0] & P32XS_FM) {
     if ((a & 0x3fff0) == 0x4100) {
       sh2->poll_cnt = 0;
       p32x_vdp_write16(a, d, sh2);
-      goto out;
+      return;
     }
 
     if ((a & 0x3fe00) == 0x4200) {
@@ -1809,13 +1804,11 @@ static void REGPARM(3) sh2_write16_cs0(u32 a, u32 d, SH2 *sh2)
         Pico32xDrawSync(sh2);
       Pico32xMem->pal[(a & 0x1ff) / 2] = d;
       Pico32x.dirty_pal = 1;
-      goto out;
+      return;
     }
   }
 
   sh2_write16_unmapped(a, d, sh2);
-out:
-  DRC_RESTORE_SR(sh2);
 }
 
 #ifdef _ASM_32X_MEMORY_C

@@ -50,28 +50,15 @@ extern SH2 *sh2_drc_owner;
 	(sh2)->sr = (v); \
 } while (0)
 #else
-#define	DRC_DECLARE_SR
 #define SH2_SR_CUR(sh2) ((s32)(sh2)->sr)
 #define SH2_SR_SET(sh2, v) ((sh2)->sr = (v))
 #endif
 
+#ifdef DRC_SH2
 // Bus waits go to the SR cycle count, which the DRC holds in a host register
 // (this needs DRC_DECLARE_SR), so billing costs no memory traffic.
 #define sh2_burn_cycles(sh2, n) \
     SH2_SR_SET(sh2, SH2_SR_CUR(sh2) - ((n) << 12))
-
-// C that reads the context copy directly (save states, register handlers) needs
-// the count published; only the owner of the pinned register can do that.
-#ifdef DRC_SR_REG
-#define DRC_SAVE_SR(sh2) do { \
-    if ((sh2) == sh2_drc_owner) \
-	(sh2)->sr = (s32)_sh2_sr; \
-} while (0)
-#define DRC_RESTORE_SR(sh2) do { \
-    if ((sh2) == sh2_drc_owner) \
-	_sh2_sr = (s32)(sh2)->sr; \
-} while (0)
 #else
-#define DRC_SAVE_SR(sh2)
-#define DRC_RESTORE_SR(sh2)
+#define sh2_burn_cycles(sh2, n) ((sh2)->icount -= (n))
 #endif
