@@ -311,7 +311,6 @@ u32 REGPARM(2) sh2_peripheral_read8(u32 a, SH2 *sh2)
   u8 *r = (void *)sh2->peri_regs;
   u32 d;
 
-  DRC_SAVE_SR(sh2);
   a &= 0x1ff;
   if (a == 0x81)
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
@@ -323,7 +322,6 @@ u32 REGPARM(2) sh2_peripheral_read8(u32 a, SH2 *sh2)
     // abused as comm area
     p32x_sh2_poll_detect(a, sh2, SH2_STATE_CPOLL, 3);
   }
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -332,7 +330,6 @@ u32 REGPARM(2) sh2_peripheral_read16(u32 a, SH2 *sh2)
   u16 *r = (void *)sh2->peri_regs;
   u32 d;
 
-  DRC_SAVE_SR(sh2);
   a &= 0x1fe;
   if (a == 0x80)
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
@@ -344,7 +341,6 @@ u32 REGPARM(2) sh2_peripheral_read16(u32 a, SH2 *sh2)
     // abused as comm area
     p32x_sh2_poll_detect(a, sh2, SH2_STATE_CPOLL, 3);
   }
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -352,7 +348,6 @@ u32 REGPARM(2) sh2_peripheral_read32(u32 a, SH2 *sh2)
 {
   u32 d;
 
-  DRC_SAVE_SR(sh2);
   a &= 0x1fc;
   if (a == 0x80)
     p32x_timer_do(sh2, sh2_cycles_done_m68k(sh2));
@@ -367,7 +362,6 @@ u32 REGPARM(2) sh2_peripheral_read32(u32 a, SH2 *sh2)
     // abused as comm area
     p32x_sh2_poll_detect(a, sh2, SH2_STATE_CPOLL, 3);
   }
-  DRC_RESTORE_SR(sh2);
   return d;
 }
 
@@ -417,7 +411,6 @@ void REGPARM(3) sh2_peripheral_write8(u32 a, u32 d, SH2 *sh2)
   u8 *r = (void *)sh2->peri_regs;
   u8 old;
 
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32XP, "peri w8  [%08x]       %02x @%06x",
     a, d, sh2_pc(sh2));
 
@@ -457,14 +450,12 @@ void REGPARM(3) sh2_peripheral_write8(u32 a, u32 d, SH2 *sh2)
     if ((a & 0x1c0) == 0x140)
       p32x_sh2_poll_event(a, sh2, SH2_STATE_CPOLL, SekCyclesDone());
   }
-  DRC_RESTORE_SR(sh2);
 }
 
 void REGPARM(3) sh2_peripheral_write16(u32 a, u32 d, SH2 *sh2)
 {
   u16 *r = (void *)sh2->peri_regs;
 
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32XP, "peri w16 [%08x]     %04x @%06x",
     a, d, sh2_pc(sh2));
 
@@ -491,7 +482,6 @@ void REGPARM(3) sh2_peripheral_write16(u32 a, u32 d, SH2 *sh2)
     if ((a & 0x1c0) == 0x140)
       p32x_sh2_poll_event(a, sh2, SH2_STATE_CPOLL, SekCyclesDone());
   }
-  DRC_RESTORE_SR(sh2);
 }
 
 void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
@@ -500,7 +490,6 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
   u32 old;
   struct dmac *dmac;
 
-  DRC_SAVE_SR(sh2);
   elprintf_sh2(sh2, EL_32XP, "peri w32 [%08x] %08x @%06x",
     a, d, sh2_pc(sh2));
 
@@ -560,8 +549,6 @@ void REGPARM(3) sh2_peripheral_write32(u32 a, u32 d, SH2 *sh2)
       if ((a & 0x1c0) == 0x140)
         p32x_sh2_poll_event(a, sh2, SH2_STATE_CPOLL, SekCyclesDone());
   }
-
-  DRC_RESTORE_SR(sh2);
 }
 
 /* 32X specific */
