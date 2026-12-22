@@ -40,7 +40,7 @@ void DrawLayerFull(int plane, u32 *hcache, int planestart, int planeend,
                    struct PicoEState *est);
 void DrawTilesFromCacheF(u32 *hc, struct PicoEState *est);
 void DrawWindowFull(int start, int end, int prio, struct PicoEState *est);
-void DrawSpriteFull(unsigned int *sprite, struct PicoEState *est);
+void DrawSpriteFull(u32 *sprite, struct PicoEState *est);
 #else
 
 
