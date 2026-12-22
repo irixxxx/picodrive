@@ -2464,6 +2464,15 @@ void YM2612PicoStateLoad3(const void *buf_, size_t size)
 				if (ym2612.CH[c].SLOT[s].state != EG_OFF)
 					ym2612.slot_mask |= 1 << (s + c*4);
 	}
+	// the register mirror isn't in this state, but the DAC mixer takes the
+	// channel 6 panning from it. Rebuild L/R/AMS/PMS of all channels
+	for (i = 0; i < 6; i++) {
+		int ams = 0;
+		while (ams < 3 && lfo_ams_depth_shift[ams] != ym2612.CH[i].ams)
+			ams++;
+		ym2612.REGS[(i < 3 ? 0xb4 : 0x1b4) + i % 3] =
+			((ym2612.OPN.pan >> 2*i) & 3) << 6 | ams << 4 | ym2612.CH[i].pms / 32;
+	}
 	// refresh now, a register write may precede the next update
 	refresh_all_channels();
 	//printf("ym2612 state size: %zu\n", b);
