@@ -226,7 +226,7 @@ else ifeq ($(platform), ctr)
 	STATIC_LINKING = 1
 	STATIC_LINKING_LINK = 1
 
-	OBJS += platform/libretro/3ds/3ds_utils.o platform/libretro/3ds/utils.o
+	OBJS += platform/libretro/3ds/3ds_utils.o platform/3ds/utils.o
 
 # Raspberry Pi
 else ifneq (,$(findstring rpi,$(platform)))
