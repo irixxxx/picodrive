@@ -16,6 +16,7 @@
 #include "../cd/megasd.h"
 #include "resampler.h"
 #include "mix.h"
+#include "../state.h"
 
 #define YM2612_CH6PAN   0x1b6   // panning register for channel 6 (used for DAC)
 
@@ -512,6 +513,38 @@ void cdda_stop_play(void)
   Pico_mcd->cdda_stream = NULL;
 }
 
+
+// sound state outside of the sound chips, for savestates: the last DAC
+// samples and the output filter history
+int PsndPackState(void *buf_, size_t size)
+{
+  u8 *buf = buf_;
+  size_t b = 0, i;
+  s32 y[4];
+
+  mix_get_filter(y);
+  save_s16(buf, &b, Pico.snd.dac_val);
+  save_s16(buf, &b, Pico.snd.dac_val2);
+  for (i = 0; i < 4; i++)
+    save_s32(buf, &b, y[i]);
+  assert(b <= size);
+  return b;
+}
+
+void PsndUnpackState(const void *buf_, size_t size)
+{
+  const u8 *buf = buf_;
+  size_t b = 0, i;
+  s32 y[4];
+
+  if (size < 2*2 + 4*4) // 2 DAC samples, 4 filter values
+    return;
+  Pico.snd.dac_val  = load_s16(buf, &b);
+  Pico.snd.dac_val2 = load_s16(buf, &b);
+  for (i = 0; i < 4; i++)
+    y[i] = load_s32(buf, &b);
+  mix_set_filter(y);
+}
 
 PICO_INTERNAL void PsndClear(void)
 {
