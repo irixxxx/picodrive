@@ -72,6 +72,10 @@ void carthw_ssf2_write16(u32 a, u32 d)
 
 static void carthw_ssf2_mem_setup(void)
 {
+  // with a Mega CD (MSU/MD+) the CD's io handlers stay: they pass the mapper's
+  // writes on (PicoWrite8_mcd_io), and the gate array's would be lost here
+  if (PicoIn.AHW & PAHW_MCD)
+    return;
   cpu68k_map_set(m68k_write8_map,  0xa10000, 0xa1ffff, carthw_ssf2_write8, 1);
   cpu68k_map_set(m68k_write16_map, 0xa10000, 0xa1ffff, carthw_ssf2_write16, 1);
 }
