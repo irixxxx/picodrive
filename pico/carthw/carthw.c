@@ -72,6 +72,10 @@ void carthw_ssf2_write16(u32 a, u32 d)
 
 static void carthw_ssf2_mem_setup(void)
 {
+  // Keep the CD I/O handlers when PAHW_MCD is set (Mega CD/MSU-MD/MD+):
+  // they handle the gate array and forward mapper writes to SSF2.
+  if (PicoIn.AHW & PAHW_MCD)
+    return;
   cpu68k_map_set(m68k_write8_map,  0xa10000, 0xa1ffff, carthw_ssf2_write8, 1);
   cpu68k_map_set(m68k_write16_map, 0xa10000, 0xa1ffff, carthw_ssf2_write16, 1);
 }
