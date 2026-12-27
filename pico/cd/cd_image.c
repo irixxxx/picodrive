@@ -133,20 +133,31 @@ int load_cd_image(const char *cd_img_name, int *type)
       *type = cue_data->tracks[1].type;
   }
 
-  pmf = pm_open(cd_img_name);
-  if (pmf == NULL)
-  {
-    if (cue_data != NULL)
-      cdparse_destroy(cue_data);
-    return -1;
+  if (*type == CT_MP3 || *type == CT_OGG) {
+    if (*type == CT_MP3)
+      cd_img_sectors = handle_mp3(cd_img_name, 0);
+    else
+      cd_img_sectors = handle_ogg(cd_img_name, 0);
+    if (cd_img_sectors < 0) {
+      if (cue_data != NULL)
+        cdparse_destroy(cue_data);
+      return -1;
+    }
+  } else {
+    pmf = pm_open(cd_img_name);
+    if (pmf == NULL)
+    {
+      if (cue_data != NULL)
+        cdparse_destroy(cue_data);
+      return -1;
+    }
+    tracks[0].fd = pmf;
+    if (*type == CT_ISO)
+         cd_img_sectors = pmf->size >> 11;  // size in sectors
+    else cd_img_sectors = pmf->size / 2352;
   }
-  tracks[0].fd = pmf;
   tracks[0].fname = strdup(cd_img_name);
   tracks[0].type = *type;
-
-  if (*type == CT_ISO)
-       cd_img_sectors = pmf->size >> 11;  // size in sectors
-  else cd_img_sectors = pmf->size / 2352;
 
   // cdd.c operates with lba - 150
   tracks[0].start = 0;
@@ -174,13 +185,13 @@ int load_cd_image(const char *cd_img_name, int *type)
 
       index = n - 1;
       lba += cue_data->tracks[n].pregap;
-      if (cue_data->tracks[n].type == CT_MP3) {
+      if (cue_data->tracks[n].type == CT_MP3 && cue_data->tracks[n].fname != NULL) {
         ret = handle_mp3(cue_data->tracks[n].fname, index);
         if (ret < 0)
           break;
         length = ret;
       }
-      else if (cue_data->tracks[n].type == CT_OGG) {
+      else if (cue_data->tracks[n].type == CT_OGG && cue_data->tracks[n].fname != NULL) {
         ret = handle_ogg(cue_data->tracks[n].fname, index);
         if (ret < 0)
           break;
