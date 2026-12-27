@@ -170,3 +170,16 @@ void mix_reset(int alpha_q16)
 	memset(&rfi2, 0, sizeof(rfi2));
 	lfi2.alpha = rfi2.alpha = (0x10000-alpha_q16) >> 4; // filter alpha, Q12
 }
+
+// filter history for savestates: left low pass, left DC, right low pass, right DC
+void mix_get_filter(s32 *y)
+{
+	y[0] = lfi2.y[0], y[1] = lfi2.y[1];
+	y[2] = rfi2.y[0], y[3] = rfi2.y[1];
+}
+
+void mix_set_filter(const s32 *y)
+{
+	lfi2.y[0] = y[0], lfi2.y[1] = y[1];
+	rfi2.y[0] = y[2], rfi2.y[1] = y[3];
+}

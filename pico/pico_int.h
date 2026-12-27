@@ -1061,6 +1061,8 @@ PICO_INTERNAL void PsndDoFM(int cyc_to);
 PICO_INTERNAL void PsndDoSMSFM(int cyc_to);
 PICO_INTERNAL void PsndDoPCM(int cyc_to);
 PICO_INTERNAL void PsndClear(void);
+int  PsndPackState(void *buf, size_t size);
+void PsndUnpackState(const void *buf, size_t size);
 PICO_INTERNAL void PsndGetSamples(int y);
 PICO_INTERNAL void PsndGetSamplesMS(int y);
 

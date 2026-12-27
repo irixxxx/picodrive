@@ -597,6 +597,28 @@ mix_reset:
     str     r1, [r2], #4
     bx      lr
 
+@ filter history for savestates, in the order of mix.c: left low pass, left DC,
+@ right low pass, right DC. Below, the right channel has its DC value first.
+.global mix_get_filter @ int *y
+mix_get_filter:
+    ldr     r12, =filter
+    ldr     r1, [r12, #4]		@ left LP
+    ldr     r2, [r12, #8]		@ left DC
+    ldr     r3, [r12, #16]		@ right LP
+    ldr     r12,[r12, #12]		@ right DC
+    stmia   r0, {r1-r3,r12}
+    bx      lr
+
+.global mix_set_filter @ const int *y
+mix_set_filter:
+    ldmia   r0, {r0-r3}			@ left LP, left DC, right LP, right DC
+    ldr     r12, =filter
+    str     r0, [r12, #4]
+    str     r1, [r12, #8]
+    str     r2, [r12, #16]		@ right LP
+    str     r3, [r12, #12]		@ right DC
+    bx      lr
+
 .data
 filter:
     .ds     4				@ alpha_q8
