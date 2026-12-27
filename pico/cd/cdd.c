@@ -331,27 +331,30 @@ int cdd_load(const char *filename, int type)
     cdd.sectorSize = 2352;
   }
 
-  /* read first 16 bytes */
-  pm_read(header, 0x10, cdd.toc.tracks[0].fd);
-
-  /* look for valid CD image ID string */
-  if (!Pico.romsize && memcmp("SEGADISCSYSTEM", header, 14))
+  if (!is_audio(0))
   {
-    /* if not found, read next 16 bytes */
+    /* read first 16 bytes */
     pm_read(header, 0x10, cdd.toc.tracks[0].fd);
 
-    /* look again for valid CD image ID string */
-    if (memcmp("SEGADISCSYSTEM", header, 14))
+    /* look for valid CD image ID string */
+    if (!Pico.romsize && memcmp("SEGADISCSYSTEM", header, 14))
     {
-      elprintf(EL_STATUS|EL_ANOMALY, "cd: bad cd image?");
-      /* assume bin without security code */
+      /* if not found, read next 16 bytes */
+      pm_read(header, 0x10, cdd.toc.tracks[0].fd);
+
+      /* look again for valid CD image ID string */
+      if (memcmp("SEGADISCSYSTEM", header, 14))
+      {
+        elprintf(EL_STATUS|EL_ANOMALY, "cd: bad cd image?");
+        /* assume bin without security code */
+      }
     }
+
+    pm_sectorsize(cdd.sectorSize, cdd.toc.tracks[0].fd);
   }
 
-  pm_sectorsize(cdd.sectorSize, cdd.toc.tracks[0].fd);
-
   /* Simulate audio tracks if none found */
-  if (!Pico.romsize && cdd.toc.last == 1)
+  if (!Pico.romsize && cdd.toc.last == 1 && !is_audio(0))
   {
     /* read CD image header + security code */
     pm_read(header + 0x10, 0x200, cdd.toc.tracks[0].fd);
@@ -477,7 +480,18 @@ int cdd_unload(void)
     /* close CD tracks */
     if (cdd.toc.tracks[0].fd)
     {
-      pm_close(cdd.toc.tracks[0].fd);
+#ifdef USE_LIBTREMOR
+      if (cdd.toc.tracks[0].vf.datasource)
+      {
+        /* close VORBIS file (if still opened) */
+        ov_clear(&cdd.toc.tracks[0].vf);
+      }
+      else
+#endif
+      if (cdd.toc.tracks[0].type == CT_MP3 || cdd.toc.tracks[0].type == CT_OGG)
+        fclose(cdd.toc.tracks[0].fd);
+      else
+        pm_close(cdd.toc.tracks[0].fd);
       cdd.toc.tracks[0].fd = NULL;
       if (cdd.toc.tracks[0].fname)
         free(cdd.toc.tracks[0].fname);
