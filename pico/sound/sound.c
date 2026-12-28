@@ -478,20 +478,20 @@ static void cdda_raw_update(s32 *buffer, int length, int stereo)
     mix_16h_to_32_resample_mono(buffer, cdda_out_buffer, length, Pico.snd.cdda_mult);
 }
 
-void cdda_start_play(int lba_base, int lba_offset, int lb_len)
+void cdda_start_play(int lba_base, int lba_offset, int file_len)
 {
   if (Pico_mcd->cdda_type == CT_MP3)
   {
     int pos64k = 0;
 
-    if (lba_offset)
-      pos64k = ((s64)lba_offset << 16) / lb_len;
+    if (file_len > 0)
+      pos64k = ((s64)(lba_base + lba_offset) << 16) / file_len;
 
     mp3_start_play(Pico_mcd->cdda_stream, pos64k);
     return;
   } else if (Pico_mcd->cdda_type == CT_OGG) {
     ogg_start_play(Pico_mcd->cdda_stream,
-                  lba_offset * 588 + Pico_mcd->m.cdda_lba_offset);
+                  (lba_base + lba_offset) * 588 + Pico_mcd->m.cdda_lba_offset);
     return;
   }
 
