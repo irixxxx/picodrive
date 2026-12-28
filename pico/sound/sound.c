@@ -482,12 +482,12 @@ void cdda_start_play(int lba_base, int lba_offset, int lb_len)
 {
   if (Pico_mcd->cdda_type == CT_MP3)
   {
-    int pos1024 = 0;
+    int pos64k = 0;
 
     if (lba_offset)
-      pos1024 = lba_offset * 1024 / lb_len;
+      pos64k = ((s64)lba_offset << 16) / lb_len;
 
-    mp3_start_play(Pico_mcd->cdda_stream, pos1024);
+    mp3_start_play(Pico_mcd->cdda_stream, pos64k);
     return;
   } else if (Pico_mcd->cdda_type == CT_OGG) {
     ogg_start_play(Pico_mcd->cdda_stream,

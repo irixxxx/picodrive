@@ -49,9 +49,7 @@ static int handle_mp3(const char *fname, int index)
   track->fd = tmp_file;
   track->offset = 0;
 
-  fs *= 75;
-  fs /= kBps * 1000;
-  return fs;
+  return (s64)fs * 75 / (kBps * 1000);
 }
 
 static int handle_ogg(const char *fname, int index)

@@ -22,7 +22,7 @@ extern void lprintf(const char *fmt, ...);
 
 // external funcs for Sega/Mega CD
 extern int  mp3_get_bitrate(void *f, int size);
-extern void mp3_start_play(void *f, int pos);
+extern void mp3_start_play(void *f, int pos64k); // 1/65536 of file
 extern void mp3_update(s32 *buffer, int length, int stereo);
 extern int ogg_get_length(void *f_);
 extern void ogg_start_play(void *f_, int sample_offset);
