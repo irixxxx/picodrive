@@ -16,7 +16,9 @@
 
 int plat_is_dir(const char *path)
 {
-	return (GetFileAttributes(path) & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
+	DWORD attr = GetFileAttributes(path);
+	return (attr != INVALID_FILE_ATTRIBUTES &&
+		(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 
 unsigned int plat_get_ticks_ms(void)
