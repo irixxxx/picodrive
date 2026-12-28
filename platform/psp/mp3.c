@@ -372,7 +372,7 @@ void mp3_start_play(void *f, int pos)
 	sceAudiocodecInit(mp3_codec_struct, 0x1002);
 
 	// seek..
-	mp3_src_pos = (int) (((float)pos / 1023.0f) * (float)mp3_src_size);
+	mp3_src_pos = (int) (((float)pos / 65536.0f) * (float)mp3_src_size);
 	sceIoLseek32(mp3_handle, mp3_src_pos, PSP_SEEK_SET);
 	lprintf("seek %i: %i/%i\n", pos, mp3_src_pos, mp3_src_size);
 

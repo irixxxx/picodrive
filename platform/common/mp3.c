@@ -77,7 +77,7 @@ out:
 	return retval;
 }
 
-void mp3_start_play(void *f_, int pos1024)
+void mp3_start_play(void *f_, int pos64k)
 {
 	unsigned char buf[2048];
 	FILE *f = f_;
@@ -111,10 +111,10 @@ void mp3_start_play(void *f_, int pos1024)
 	}
 
 	// seek..
-	if (pos1024 != 0) {
+	if (pos64k != 0) {
 		unsigned long long pos64 = mp3_file_len - mp3_file_pos;
-		pos64 *= pos1024;
-		mp3_file_pos += pos64 >> 10;
+		pos64 *= pos64k;
+		mp3_file_pos += pos64 >> 16;
 	}
 
 	ret = mp3dec_start(f, mp3_file_pos);
