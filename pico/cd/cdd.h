@@ -67,6 +67,7 @@ typedef struct
   OggVorbis_File vf;
 #endif
   int offset;
+  int length; /* of file in sectors, MP3/OGG only */
   int start;
   int end;
   int loop, loop_lba; /* for MEGASD */

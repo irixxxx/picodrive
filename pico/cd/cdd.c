@@ -190,7 +190,7 @@ void cdd_reset(void)
 /* FIXME: use cdd_read_audio() instead */
 void cdd_play_audio(int index, int lba)
 {
-  int i, base, lba_offset, lb_len;
+  int i, base, lba_offset;
 
   for (i = index; i >= 0; i--)
     if (cdd.toc.tracks[i].fd != NULL)
@@ -205,11 +205,10 @@ void cdd_play_audio(int index, int lba)
   Pico_mcd->cdda_type = cdd.toc.tracks[i].type;
   base = cdd.toc.tracks[index].offset;
   lba_offset = lba - cdd.toc.tracks[index].start;
-  lb_len = cdd.toc.tracks[index].end - cdd.toc.tracks[index].start;
 
   elprintf(EL_CD, "play #%d lba %d base %d", index, lba, base);
 
-  cdda_start_play(base, lba_offset, lb_len);
+  cdda_start_play(base, lba_offset, cdd.toc.tracks[i].length);
 }
 
 static void cdd_seek(int index, int lba)

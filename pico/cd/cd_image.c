@@ -49,7 +49,8 @@ static int handle_mp3(const char *fname, int index)
   track->fd = tmp_file;
   track->offset = 0;
 
-  return (s64)fs * 75 / (kBps * 1000);
+  track->length = (s64)fs * 75 / (kBps * 1000);
+  return track->length;
 }
 
 static int handle_ogg(const char *fname, int index)
@@ -82,7 +83,8 @@ static int handle_ogg(const char *fname, int index)
   track->fd = tmp_file;
   track->offset = 0;
 
-  return fs * 75 / 1000;
+  track->length = fs * 75 / 1000;
+  return track->length;
 }
 
 static void to_upper(char *d, const char *s)
@@ -104,14 +106,30 @@ static void sprintf_lba(char *buf, size_t size, int lba)
     (lba / 75) % 60, lba % 75);
 }
 
+// check if track n is in the same file as the track before it
+static int is_same_file(const cd_data_t *cue_data, int n)
+{
+  const char *prev, *cur;
+
+  if (n < 2 || n > cue_data->track_count)
+    return 0;
+  // NULL fname means same file as track 1
+  prev = cue_data->tracks[n-1].fname;
+  cur = cue_data->tracks[n].fname;
+  if (prev == NULL) prev = cue_data->tracks[1].fname;
+  if (cur == NULL)  cur = cue_data->tracks[1].fname;
+  return strcmp(prev, cur) == 0;
+}
+
 int load_cd_image(const char *cd_img_name, int *type)
 {
   static const char *exts[] = {
     "%02d.mp3", " %02d.mp3", "-%02d.mp3", "_%02d.mp3", " - %02d.mp3",
     "%d.mp3", " %d.mp3", "-%d.mp3", "_%d.mp3", " - %d.mp3",
   };
+  int compressed;
   int i, j, n, lba, index, length, ret;
-  int iso_name_len, missed, cd_img_sectors;
+  int iso_name_len, missed, cd_img_sectors, file_sectors;
   char tmp_name[256], tmp_ext[10], tmp_ext_u[10];
   track_t *tracks = cdd.toc.tracks;
   cd_data_t *cue_data = NULL;
@@ -161,6 +179,14 @@ int load_cd_image(const char *cd_img_name, int *type)
   tracks[0].start = 0;
   tracks[0].end = cd_img_sectors;
   tracks[0].offset = 0;
+  file_sectors = cd_img_sectors;
+
+  if (cue_data != NULL && (*type == CT_MP3 || *type == CT_OGG)) {
+    // skip anything before INDEX 01
+    tracks[0].offset = cue_data->tracks[1].sector_offset;
+    cd_img_sectors -= tracks[0].offset;
+    tracks[0].end = cd_img_sectors;
+  }
 
   sprintf_lba(tmp_ext, sizeof(tmp_ext), 0);
   elprintf(EL_STATUS, "Track  1: %s %9i %s %s",
@@ -172,7 +198,7 @@ int load_cd_image(const char *cd_img_name, int *type)
   {
     if (cue_data->track_count > 1 && cue_data->tracks[2].fname == NULL) {
       // NULL fname means track2 is in same file as track1
-      lba = tracks[0].end = cue_data->tracks[2].sector_offset;
+      lba = tracks[0].end = cue_data->tracks[2].sector_offset - tracks[0].offset;
     }
     i = 100 / cue_data->track_count + 1; // progress display
 
@@ -183,19 +209,9 @@ int load_cd_image(const char *cd_img_name, int *type)
 
       index = n - 1;
       lba += cue_data->tracks[n].pregap;
-      if (cue_data->tracks[n].type == CT_MP3 && cue_data->tracks[n].fname != NULL) {
-        ret = handle_mp3(cue_data->tracks[n].fname, index);
-        if (ret < 0)
-          break;
-        length = ret;
-      }
-      else if (cue_data->tracks[n].type == CT_OGG && cue_data->tracks[n].fname != NULL) {
-        ret = handle_ogg(cue_data->tracks[n].fname, index);
-        if (ret < 0)
-          break;
-        length = ret;
-      }
-      else if (cue_data->tracks[n].fname != NULL)
+      compressed = cue_data->tracks[n].type == CT_MP3 ||
+                   cue_data->tracks[n].type == CT_OGG;
+      if (cue_data->tracks[n].fname != NULL && !compressed)
       {
         pm_file *f = pm_open(cue_data->tracks[n].fname);
         if (f != NULL)
@@ -216,11 +232,21 @@ int load_cd_image(const char *cd_img_name, int *type)
       }
       else
       {
-        if (n < cue_data->track_count)
+        // open a compressed file only once, for its first track
+        if (compressed && !is_same_file(cue_data, n)) {
+          if (cue_data->tracks[n].type == CT_MP3)
+            ret = handle_mp3(cue_data->tracks[n].fname, index);
+          else
+            ret = handle_ogg(cue_data->tracks[n].fname, index);
+          if (ret < 0)
+            break;
+          file_sectors = ret;
+        }
+        if (is_same_file(cue_data, n+1))
           length = cue_data->tracks[n+1].sector_offset -
             cue_data->tracks[n].sector_offset;
         else
-          length = cd_img_sectors - cue_data->tracks[n].sector_offset;
+          length = file_sectors - cue_data->tracks[n].sector_offset;
         tracks[index].offset = cue_data->tracks[n].sector_offset;
       }
 
