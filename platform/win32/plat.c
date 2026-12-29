@@ -68,32 +68,53 @@ int plat_wait_event(int *fds_hnds, int count, int timeout_ms)
 	return -1;
 }
 
+static int get_module_dir(char *dst, int len)
+{
+	DWORD n;
+	int i;
+
+	if (!dst || len <= 0)
+		return 0;
+
+	n = GetModuleFileName(NULL, dst, len);
+	if (n == 0) {
+		dst[0] = 0;
+		return 0;
+	}
+	if (n >= (DWORD)len)
+		n = (DWORD)len - 1;
+	dst[n] = 0;
+
+	for (i = (int)n; i > 0 && dst[i - 1] != '\\'; i--)
+		;
+	if (i == 0) {
+		dst[0] = 0;
+		return 0;
+	}
+
+	dst[i] = 0;
+	return i;
+}
+
 int plat_get_root_dir(char *dst, int len)
 {
-	int ml;
-
-	ml = GetModuleFileName(NULL, dst, len);
-	while (ml > 0 && dst[ml] != '\\')
-		ml--;
-	if (ml != 0)
-		ml++;
-
-	dst[ml] = 0;
-	return ml;
+	return get_module_dir(dst, len);
 }
 
 int plat_get_skin_dir(char *dst, int len)
 {
-	int ml;
+	int ml, ret;
 
-	ml = GetModuleFileName(NULL, dst, len);
-	while (ml > 0 && dst[ml] != '\\')
-		ml--;
-	if (ml != 0)
-		dst[ml++] = '\\';
-	memcpy(dst + ml, "skin\\", sizeof("skin\\"));
-	dst[ml + sizeof("skin\\")] = 0;
-	return ml + sizeof("skin\\") - 1;
+	if (!dst || len <= 0)
+		return 0;
+
+	ml = get_module_dir(dst, len);
+	ret = snprintf(dst + ml, len - ml, "skin\\");
+	if (ret < 0 || ret >= len - ml) {
+		dst[0] = 0;
+		return 0;
+	}
+	return ml + ret;
 }
 
 int plat_get_data_dir(char *dst, int len)

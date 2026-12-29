@@ -226,8 +226,8 @@ static void menu_draw_prep(void)
 	{
 		int pos;
 		char buff[256];
-		pos = plat_get_skin_dir(buff, 256);
-		strcpy(buff + pos, "background.png");
+		pos = plat_get_skin_dir(buff, sizeof(buff));
+		snprintf(buff + pos, sizeof(buff) - pos, "background.png");
 
 		// should really only happen once, on startup..
 		memset(g_menubg_ptr, 0, g_menuscreen_w * g_menuscreen_h * 2);
