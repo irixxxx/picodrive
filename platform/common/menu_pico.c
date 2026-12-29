@@ -117,7 +117,7 @@ static void make_bg(int no_scale, int from_screen)
 			p += g_menuscreen_pp - xs;
 			q += pp - w;
 			for (k = 1; k < f; k++) {
-				memcpy(p, p-g_menuscreen_pp, g_menuscreen_w*2);
+				memcpy(p, p-g_menuscreen_pp, xs*2);
 				p += g_menuscreen_pp;
 			}
 		}
