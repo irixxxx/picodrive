@@ -21,14 +21,40 @@ int plat_is_dir(const char *path)
 		(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 
+static int perf_counter_us(ULONGLONG *us)
+{
+	static LARGE_INTEGER freq;
+	LARGE_INTEGER now;
+	ULONGLONG count, f;
+
+	if (freq.QuadPart <= 0) {
+		if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0)
+			return 0;
+	}
+	if (!QueryPerformanceCounter(&now) || now.QuadPart < 0)
+		return 0;
+
+	f = (ULONGLONG)freq.QuadPart;
+	count = (ULONGLONG)now.QuadPart;
+	*us = (count / f) * 1000000 + (count % f) * 1000000 / f;
+	return 1;
+}
+
 unsigned int plat_get_ticks_ms(void)
 {
+	ULONGLONG us;
+
+	if (perf_counter_us(&us))
+		return (unsigned int)(us / 1000);
 	return GetTickCount();
 }
 
 unsigned int plat_get_ticks_us(void)
 {
-	// XXX: maybe performance counters?
+	ULONGLONG us;
+
+	if (perf_counter_us(&us))
+		return (unsigned int)us;
 	return GetTickCount() * 1000;
 }
 
