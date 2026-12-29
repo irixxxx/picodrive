@@ -71,6 +71,25 @@
 .endif
 .endm
 
+@ Keep r12 (original line address) for the xxFF shift test.
+@ Round the upper bound down to an ARM immediate.
+.macro line_src
+    sub     r7, r12, #3
+    cmp     r7, #0xfe00
+    addls   r5, r1, r12, lsl #1
+    blhi    .Lwrap_line
+.endm
+
+.Lwrap_line:
+    stmfd   sp!, {r0-r3,r12,lr}
+    mov     r5, sp
+    bic     sp, sp, #4       @ scan and non-scan frames differ by 3 words
+    mov     r0, r12          @ r1 already holds the selected bank
+    bl      ESYM(Pico32xWrapLine)
+    mov     sp, r5
+    mov     r5, r0
+    ldmfd   sp!, {r0-r3,r12,pc}
+
 @ direct color
 @ unsigned short *dst, unsigned short *dram, int lines_sft_offs, int mdbg
 .macro make_do_loop_dc name call_scan do_md do_h32
@@ -117,7 +136,7 @@
     ldrh    r12,[r1, r12]
     add     r11,r11,#8
     mov     r6, #320/2
-    add     r5, r1, r12, lsl #1 @ p32x = dram + dram[l]
+    line_src
     add     r12,r12,#1          @ shift, only if line offset != 0xff (hw bug)
     tst     r12,#0xff
     andne   r12,r2, #0x100      @ shift
@@ -298,8 +317,8 @@
 
 
 @ packed pixel
-@ note: this may read a few bytes over the end of PicoDraw2FB and dram,
-@       so those should have a bit more alloc'ed than really needed.
+@ note: this may read a few bytes over the end of PicoDraw2FB,
+@       so it should have a bit more alloc'ed than really needed.
 @ unsigned short *dst, unsigned short *dram, int lines_sft_offs, int mdbg
 .macro make_do_loop_pp name call_scan do_md do_h32
 .global \name
@@ -344,7 +363,7 @@
     ldrh    r12,[r1, r12]
     add     r11,r11,#8
     mov     r6, #320/2
-    add     r5, r1, r12, lsl #1 @ p32x = dram + dram[l]
+    line_src
     add     r12,r12,#1          @ shift, only if line offset != 0xff (hw bug)
     tst     r12,#0xff
     andne   r12,r2, #0x100      @ shift
@@ -559,7 +578,7 @@
     ldrh    r12,[r1, r12]
     add     r11,r11,#8
     mov     r6, #320
-    add     r5, r1, r12, lsl #1 @ p32x = dram + dram[l]
+    line_src
 
     add     r12,r12,#1       @ shift, only if line offset != 0xff (hw bug)
     tst     r12,#0xff
