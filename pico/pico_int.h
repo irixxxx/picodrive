@@ -704,10 +704,6 @@ struct Pico32xMem
   unsigned char drclit_ram[1 << (18 - SH2_DRCBLK_RAM_SHIFT)];
 #endif
   unsigned short dram[2][0x20000/2];    // AKA fb
-  union {
-    unsigned char  m68k_rom[0x100];
-    unsigned char  m68k_rom_bank[0x10000]; // M68K_BANK_SIZE
-  };
 #ifdef DRC_SH2
   unsigned char drcblk_da[2][1 << (12 - SH2_DRCBLK_DA_SHIFT)];
   unsigned char drclit_da[2][1 << (12 - SH2_DRCBLK_DA_SHIFT)];
@@ -720,6 +716,10 @@ struct Pico32xMem
     unsigned char  b[0x400];
     unsigned short w[0x400/2];
   } sh2_rom_s;
+  union {
+    unsigned char  m68k_rom[0x100];
+    unsigned char  m68k_rom_bank[0x10000]; // M68K_BANK_SIZE
+  };
   unsigned short pal[0x100];
   unsigned short pal_native[0x100];     // converted to native (for renderer)
   signed short   pwm[2*PWM_BUFF_LEN];   // PWM buffer for current frame
