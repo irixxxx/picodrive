@@ -62,6 +62,30 @@ static void convert_pal555(int invert_prio)
   Pico32x.dirty_pal = 0;
 }
 
+// Stage only lines near a bank edge. Allow three words before the line
+// for H32, and eight extra after it for shift and ARM fill lookahead.
+// Assume that crossing either edge wraps inside the selected 128 KiB bank.
+unsigned short *Pico32xWrapLine(unsigned int offs, const unsigned short *dram)
+{
+  static unsigned short buf[3 + 320 + 8];
+  unsigned int start = (offs - 3) & 0xffff;
+  unsigned int count = sizeof(buf) / sizeof(buf[0]);
+  unsigned int tail = 0x10000 - start;
+
+  if (tail > count)
+    tail = count;
+  memcpy(buf, dram + start, tail * sizeof(*buf));
+  memcpy(buf + tail, dram, (count - tail) * sizeof(*buf));
+  return buf + 3;
+}
+
+static inline unsigned short *line_src(unsigned short *dram, unsigned int offs)
+{
+  if (offs - 3 > 0x10000 - (3 + 320 + 8))
+    return Pico32xWrapLine(offs, dram);
+  return dram + offs;
+}
+
 // direct color mode
 #define do_line_dc(pd, p32x, pmd, inv, pmd_draw_code)             \
 {                                                                 \
@@ -185,14 +209,11 @@ static void convert_pal555(int invert_prio)
 // run length mode
 #define do_line_rl(pd, p32x, pmd, offs, pmd_draw_code)            \
 {                                                                 \
-  /* RLE reads wrap within the selected 128 KiB framebuffer. */   \
-  unsigned int pos = (unsigned int)(p32x - dram);                 \
   short len = offs, t;                                            \
   int i;                                                          \
-  for (i = 320; i > 0; pos++) {                                   \
-    unsigned short run = dram[pos & 0xffff];                      \
-    t = pal[run & 0xff];                                          \
-    len += (run >> 8) + 1;                                        \
+  for (i = 320; i > 0; p32x++) {                                  \
+    t = pal[*p32x & 0xff];                                        \
+    len += (*p32x >> 8) + 1;                                      \
     for (; len > 0 && i > 0; len--, i--, pd++, pmd++) {           \
       if ((*pmd & 0x3f) == mdbg || (t & PXPRIO))                  \
         *pd = t;                                                  \
@@ -224,7 +245,7 @@ void FinalizeLine32xRGB555(int sh, int line, struct PicoEState *est)
   }
 
   dram = (void *)Pico32xMem->dram[Pico32x.vdp_regs[0x0a/2] & P32XV_FS];
-  p32x = dram + dram[line];
+  p32x = line_src(dram, dram[line]);
   mdbg = Pico.video.reg[7] & 0x3f;
 
   // hw bug: shift flag doesn't work if line addr is xxFF
@@ -310,7 +331,7 @@ static void do_loop_dc##name(unsigned short *dst,               \
   for (l = 0; l < lines; l++, pmd += 8) {                       \
     pre_code;                                                   \
     loffs = dram[l + (lines_sft_offs >> 24)];                   \
-    p32x = dram + loffs - h32;                                  \
+    p32x = line_src(dram, loffs) - h32;                         \
     if ((u8)(loffs+1))                                          \
       p32x += (lines_sft_offs >> 8) & 1;                        \
     do_line_dc(dst, p32x, pmd, inv_bit, md_code);               \
@@ -337,7 +358,7 @@ static void do_loop_pp##name(unsigned short *dst,               \
   for (l = 0; l < lines; l++, pmd += 8) {                       \
     pre_code;                                                   \
     loffs = dram[l + (lines_sft_offs >> 24)];                   \
-    p32x = (u8 *)(dram + loffs) - h32;                          \
+    p32x = (u8 *)line_src(dram, loffs) - h32;                   \
     if ((u8)(loffs+1))                                          \
       p32x += (lines_sft_offs >> 8) & 1;                        \
     do_line_pp(dst, p32x, pmd, md_code);                        \
@@ -363,7 +384,7 @@ static void do_loop_rl##name(unsigned short *dst,               \
   for (l = 0; l < lines; l++, pmd += 8) {                       \
     pre_code;                                                   \
     loffs = dram[l + (lines_sft_offs >> 24)];                   \
-    p32x = dram + loffs;                                        \
+    p32x = line_src(dram, loffs);                               \
     loffs = (lines_sft_offs & (1<<8)) && ((loffs+1) & 0xff);    \
     do_line_rl(dst, p32x, pmd, h32-loffs, md_code);             \
     post_code;                                                  \
