@@ -245,11 +245,10 @@ static void resize_buffers(void)
 
 static void set_resize_pending(int w, int h)
 {
-	// keep windowed sizes 4-pixel aligned: rgb565_to_uyvy() converts whole
+	// width must be 4-pixel aligned: rgb565_to_uyvy() converts whole
 	// 4-pixel groups, and an even width makes the 16bpp SDL surface
 	// pitch/2 (ppitch) match the width so menu drawing strides agree
 	w &= ~3;
-	h &= ~3;
 
 	if (w <= 0 || h <= 0)
 		return;
@@ -441,7 +440,8 @@ void plat_video_flip(void)
 			SDL_LockSurface(plat_sdl_screen);
 
 		if (clear_buf_cnt) {
-			memset(plat_sdl_screen->pixels, 0, plat_sdl_screen->pitch * win_h);
+			memset(plat_sdl_screen->pixels, 0,
+			       plat_sdl_screen->pitch * plat_sdl_screen->h);
 			clear_buf_cnt--;
 		}
 	}
@@ -455,7 +455,7 @@ void plat_video_flip(void)
 
 		// new surface has undefined pixels in the bars; clear them
 		memset(plat_sdl_screen->pixels, 0,
-		       plat_sdl_screen->pitch * win_h);
+		       plat_sdl_screen->pitch * plat_sdl_screen->h);
 		clear_buf_cnt = 3; // do it thrice in case of triple buffering
 	}
 
@@ -479,7 +479,6 @@ void plat_video_clear_status(void)
 void plat_video_clear_buffers(void)
 {
 	int count = g_menuscreen_w * g_menuscreen_h;
-	int win_h;
 
 	if (count < area.w * area.h) count = area.w * area.h;
 	if (count * 2 > shadow_size) count = shadow_size / 2;
@@ -488,8 +487,8 @@ void plat_video_clear_buffers(void)
 		plat_sdl_overlay_clear();
 	if (plat_sdl_screen == NULL)
 		return;
-	plat_sdl_get_window_size(NULL, &win_h);
-	memset(plat_sdl_screen->pixels, 0, plat_sdl_screen->pitch * win_h);
+	memset(plat_sdl_screen->pixels, 0,
+	       plat_sdl_screen->pitch * plat_sdl_screen->h);
 	clear_buf_cnt = 3; // do it thrice in case of triple buffering
 }
 
