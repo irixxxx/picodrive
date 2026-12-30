@@ -825,7 +825,7 @@ static void DrawSpriteInterlace(u32 *sprite)
   code=CPU_LE2(sprite[1]);
   sx=((code>>16)&0x1ff)-0x78; // X
 
-  if (code&0x1000) row^=(16<<height)-1; // Flip Y
+  if (code&0x1000) row=(height<<4)-1-row; // Flip Y
 
   tile=code&0x3ff; // Tile number
   tile+=row>>4; // Tile number increases going down
