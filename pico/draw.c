@@ -1910,7 +1910,10 @@ void PicoDrawSync(int to, int off, int on)
       DrawBlankedLine(line, offs, sh, bgc);
     else {
       if (on > width2) on = 0; // on, before start of line?
-      PicoLine(line, offs, sh, bgc, 2*off, 2*on);
+      // H counter 0 is at the start of the left border, 14 pixels before the
+      // active area
+      off = 2*off - 14, on = 2*on - 14;
+      PicoLine(line, offs, sh, bgc, off > 0 ? off : 0, on > 0 ? on : 0);
     }
     line++;
   }
