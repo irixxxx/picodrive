@@ -7,8 +7,12 @@
  * See COPYING file in the top-level directory.
  */
 
+#include <pico/arm_features.h>
+
 .text
 .align 4
+
+    PIC_LDR_INIT()
 
 @ this assumes src is word aligned
 .global mix_16h_to_32 @ int *dest, short *src, int count
@@ -325,7 +329,7 @@ mix_32_to_16_stereo:
     subs    r2, r2, #4
     bmi     m32_16_st_end
 
-    ldr     r12, =filter
+    PIC_LDR(r12, r8, filter)
     ldr     r8, [r12], #4
     ldmia   r12, {r3,r10-r11,lr}
     str     r8, [sp, #-4]!
@@ -380,7 +384,7 @@ m32_16_st_end:
     str     r4, [r0], #4
 
 m32_16_st_no_unal2:
-    ldr     r12, =filter
+    PIC_LDR(r12, r8, filter)
     add     r12,r12, #4
     stmia   r12, {r3,r10-r11,lr}
     add     sp, sp, #4
@@ -394,7 +398,7 @@ m32_16_st_no_unal2:
 mix_32_to_16_mono:
     stmfd   sp!, {r4-r8,r10-r11,lr}
 
-    ldr     r12, =filter
+    PIC_LDR(r12, r8, filter)
     ldr     r8, [r12], #4
     ldmia   r12, {r10-r11}
     str     r8, [sp, #-4]!
@@ -480,7 +484,7 @@ m32_16_mo_no_unal2:
     strh    r4, [r0], #2
 
 m32_16_mo_no_unal:
-    ldr     r12, =filter
+    PIC_LDR(r12, r8, filter)
     add     r12,r12, #4
     stmia   r12, {r10-r11}
     add     sp, sp, #4
@@ -506,10 +510,10 @@ mix_32_to_16_level:
 mix_32_to_16_stereo_lvl:
     stmfd   sp!, {r4-r11,lr}
 
-    ldr     r9, =mix_32_to_16_level
+    PIC_LDR(r9, r8, mix_32_to_16_level)
     mov     lr, #1
     ldr     r9, [r9]
-    ldr     r12, =filter
+    PIC_LDR(r12, r8, filter)
     ldr     r8, [r12], #4
     ldmia   r12, {r3,r10-r11,lr}
     str     r8, [sp, #-4]!
@@ -574,7 +578,7 @@ m32_16_st_l_end:
     str     r4, [r0], #4
 
 m32_16_st_l_no_unal2:
-    ldr     r12, =filter
+    PIC_LDR(r12, r8, filter)
     add     r12,r12, #4
     stmia   r12, {r3,r10-r11,lr}
     add     sp, sp, #4
@@ -585,7 +589,7 @@ m32_16_st_l_no_unal2:
 
 .global mix_reset @ int alpha_q16
 mix_reset:
-    ldr     r2, =filter
+    PIC_LDR(r2, r1, filter)
     rsb     r0, r0, #0x10000
 @    mov     r0, r0, asr #8
     mov     r0, r0, asr #4
